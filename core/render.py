@@ -108,10 +108,6 @@ def make_texture(kind, shape, color, ppf, seed=0, pw=None, ph=None):
         tex += _noise(shape, 0.7, 9, rng)[..., None] + _noise(shape, 6, 3, rng)[..., None]   # granite speckle
     elif kind == "concrete":
         tex = base + _noise(shape, 1.5, 4, rng)[..., None] + _noise(shape, 14, 3, rng)[..., None]
-        p = max(8, int(4 * ppf))                                   # formwork tie holes
-        for y in range(p // 2, h, p):
-            for x in range(p // 2, w, p):
-                cv2.circle(tex, (x, y), max(1, int(0.05 * ppf)), (base * 0.55).tolist(), -1)
     elif kind == "acp":
         tex = np.broadcast_to(base, (h, w, 3)).copy() + _noise(shape, 30, 3, rng)[..., None]
         gx, gy = max(8, int((pw or 4) * ppf)), max(8, int((ph or 2) * ppf))
@@ -153,28 +149,39 @@ def apply_design(img, regions, masks, catalog, ppf):
     gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY).astype(np.float32)
     sig = max(img.shape[:2]) / 120
 
-    for i, r in enumerate(regions):
+    # Parts with the same material and colour are treated as one surface: one texture (so the
+    # pattern runs on across the join) and one brightness reference (so a wall marked as a
+    # sunny part and a shaded part keeps its shade instead of both being lifted to the same level).
+    groups = {}
+    for r in regions:
         mat = r.get("material")
-        m = masks[r["id"]]
-        if not mat or mat == "Keep original" or not m.any():
-            continue
+        if mat and mat != "Keep original" and masks[r["id"]].any():
+            key = (mat, r.get("color") or catalog.loc[mat, "color"])
+            groups.setdefault(key, []).append(r)
+
+    for (mat, color), regs in groups.items():
+        m = np.zeros(img.shape[:2], bool)
+        for r in regs:
+            m |= masks[r["id"]]
         row = catalog.loc[mat]
         pw = row.get("pattern_w") if row.get("pattern_w") == row.get("pattern_w") else None
         ph = row.get("pattern_h") if row.get("pattern_h") == row.get("pattern_h") else None
-        tex, a = make_texture(row["render"], img.shape, r.get("color") or row["color"], ppf, seed=i, pw=pw, ph=ph)
+        seed = sum(map(ord, mat + color))
+        tex, a = make_texture(row["render"], img.shape, color, ppf, seed=seed, pw=pw, ph=ph)
 
         # Keep the photo's light and shadow, not its old surface texture: the broad lighting
         # (sun, shade, shadows of plants) comes from a blurred copy made only from this
-        # region's own pixels, so dark neighbours like windows don't leave halos; old fine
+        # surface's own pixels, so dark neighbours like windows don't leave halos; old fine
         # detail such as brick joints is kept only faintly, the way a new finish covers it.
         mf = m.astype(np.float32)
         smooth = cv2.GaussianBlur(gray * mf, (0, 0), sig) / (cv2.GaussianBlur(mf, (0, 0), sig) + 1e-6)
-        light = np.clip(smooth / (smooth[m].mean() + 1e-6), 0.5, 1.3)
+        ref = np.percentile(gray[m], 60)
+        light = np.clip(smooth / (ref + 1e-6), 0.5, 1.3)
         light = np.where(light > 1, 1 + (light - 1) * 0.5, light)   # soften highlights so light colours don't burn out
         detail = np.clip(gray / (smooth + 1e-6), 0.7, 1.3) ** 0.25
         res = tex * (light * detail)[..., None]
 
-        soft = cv2.GaussianBlur(m.astype(np.float32), (5, 5), 0)
+        soft = cv2.GaussianBlur(mf, (5, 5), 0)
         a = (a * soft)[..., None]
         out = out * (1 - a) + res * a
     return out.clip(0, 255).astype(np.uint8)

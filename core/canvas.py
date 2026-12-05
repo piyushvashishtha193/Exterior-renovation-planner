@@ -105,14 +105,14 @@ function build(parent) {
     const dx = e.clientX - d.cx, dy = e.clientY - d.cy;
     if (Math.hypot(dx, dy) > 6) d.moved = true;
     if (!d.moved) return;
-    if (root._data.tool === 'Draw') { st.box = [d.p, p]; draw(root); }
+    if (root._data.tool === 'Draw' || root._data.tool === 'Erase') { st.box = [d.p, p]; draw(root); }
     else { st.view.scrollLeft = d.sl - dx; st.view.scrollTop = d.stp - dy; }   // drag = pan
   });
   st.view.addEventListener('pointerup', e => {
     const d = st.down; st.down = null; if (!d) return;
     const p = toPhoto(e), api = root._api;
     if (!d.moved) { if (d.p.inside) api.setTriggerValue('click', { x: d.p.x, y: d.p.y }); }
-    else if (root._data.tool === 'Draw') {
+    else if (root._data.tool === 'Draw' || root._data.tool === 'Erase') {
       st.box = null; draw(root);
       api.setTriggerValue('box', { x0: d.p.x, y0: d.p.y, x1: p.x, y1: p.y });
     }
@@ -140,15 +140,16 @@ function draw(root) {
   let s = '';
   if (d.pts.length > 1) {
     const pts = d.pts.map(p => p.join(',')).join(' ');
-    s += `<polygon points="${pts}" fill="rgba(255,214,0,.18)" stroke="#FFD600" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+    s += `<polyline points="${pts}" fill="none" stroke="#FFD600" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
   }
   d.pts.forEach(p => s += dot(p, '#FFD600', 4.5));
   if (d.ref.length === 2) s += `<line x1="${d.ref[0][0]}" y1="${d.ref[0][1]}" x2="${d.ref[1][0]}" y2="${d.ref[1][1]}" stroke="#E61E1E" stroke-width="3" vector-effect="non-scaling-stroke"/>`;
   d.ref.forEach(p => s += dot(p, '#E61E1E', 5.5));
   if (st.box) {
-    const [a, b] = st.box;
+    const [a, b] = st.box, er = d.tool === 'Erase';
     s += `<rect x="${Math.min(a.x, b.x)}" y="${Math.min(a.y, b.y)}" width="${Math.abs(a.x - b.x)}" height="${Math.abs(a.y - b.y)}"
-           fill="rgba(255,214,0,.18)" stroke="#FFD600" stroke-width="2" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>`;
+           fill="${er ? 'rgba(230,30,30,.15)' : 'rgba(255,214,0,.18)'}" stroke="${er ? '#E61E1E' : '#FFD600'}"
+           stroke-width="2" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>`;
   }
   st.svg.innerHTML = s;
 }
@@ -185,7 +186,7 @@ def to_data_url(arr, quality=88):
 
 def photo_canvas(src, w, h, tool, pts, ref, hint, key="canvas"):
     """Returns (click, box): click = {x, y} for a single click, box = {x0, y0, x1, y1} for a drag
-    with the Draw tool. Both are in photo pixels and are None when nothing happened this run."""
+    with the Draw or Erase tool. Both are in photo pixels and are None when nothing happened this run."""
     res = _get()(data={"src": src, "w": w, "h": h, "tool": tool, "hint": hint,
                        "pts": [list(p) for p in pts], "ref": [list(p) for p in ref]},
                  key=key, on_click_change=lambda: None, on_box_change=lambda: None)

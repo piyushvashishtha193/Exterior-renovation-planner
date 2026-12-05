@@ -25,14 +25,21 @@ def polygon_mask(points, shape):
     return m.astype(bool)
 
 
+# Which part wins where two overlap: doors and windows sit on top of walls, and railings and
+# gates (which stand in front of the house) on top of everything,
+# whatever order they were marked in. Within the same kind, the later one wins.
+PRIORITY = ["Main wall", "Parapet", "Roof edge", "Balcony", "Pillar", "Door", "Window", "Railing", "Gate"]
+
+
 def exclusive_masks(regions):
-    """Later regions sit on top. Each pixel belongs to at most one region,
-    so a window drawn over a wall is automatically cut out of the wall."""
+    """Each pixel belongs to at most one region, so a window marked over a wall is
+    automatically cut out of the wall."""
     out = {}
     if not regions:
         return out
+    ranked = sorted(enumerate(regions), key=lambda t: (PRIORITY.index(t[1]["part"]), t[0]))
     taken = np.zeros_like(regions[0]["mask"])
-    for r in reversed(regions):
+    for _, r in reversed(ranked):
         out[r["id"]] = r["mask"] & ~taken
         taken |= r["mask"]
     return out

@@ -1,6 +1,5 @@
 import base64
 import io
-import threading
 from pathlib import Path
 
 import numpy as np
@@ -9,7 +8,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 from PIL import Image
 
-from core import estimate, project, quality, render, report, segmentation, styles
+from core import estimate, project, quality, render, report, styles
 from core.canvas import photo_canvas, to_data_url
 from core.regions import (PART_COLORS, magic_select, PART_TYPES, exclusive_masks, label_counts,
                           new_region, overlay, polygon_mask)
@@ -43,34 +42,6 @@ for k, v in {"img": None, "regions": [], "pts": [], "ref": [], "ref_ft": 7.0, "l
     ss.setdefault(k, v)
 
 
-@st.cache_resource(show_spinner=False)
-def get_models():
-    return segmentation.load_models()
-
-
-@st.cache_resource(show_spinner=False)
-def warm_up():
-    """Start downloading/loading the detection model as soon as the app opens, so it is
-    usually ready by the time a photo is picked. Runs once per server."""
-    if segmentation.available():
-        threading.Thread(target=get_models, daemon=True).start()
-    return True
-
-
-warm_up()
-
-
-def run_detection():
-    """Finds the facade parts. Runs by itself once per photo; manual regions are kept."""
-    with st.spinner("Finding walls, windows, doors, balconies and pillars... "
-                    "(the very first run downloads the model, about 30 seconds)"):
-        found, notes = segmentation.detect(ss.img, get_models())
-    ss.regions = found + [r for r in ss.regions if r["source"] == "manual"]
-    ss.detected = True
-    if found:
-        st.toast(f"Found {len(found)} parts - check them and fix anything that's off.", icon="✨")
-    if notes:
-        st.toast("Couldn't run: " + ", ".join(notes) + ". You can mark those parts by hand.", icon="ℹ️")
 
 
 def hexcol(part):
@@ -89,7 +60,8 @@ def money(df):
 
 def refresh_preview():
     """Re-render only when materials, colours, regions or scale changed."""
-    sig = (tuple((r["id"], r["material"], r["color"]) for r in ss.regions), round(ft_per_px()[0], 6))
+    sig = (tuple((r["id"], r["material"], r["color"], int(r["mask"].sum())) for r in ss.regions),
+           round(ft_per_px()[0], 6))
     if sig == ss.after_sig:
         return
     if any(r["material"] != "Keep original" for r in ss.regions):
@@ -170,7 +142,7 @@ def reset_work():
     for k in [k for k in ss if str(k).startswith(("mat", "col", "rates", "canvas", "ov_", "meas"))]:
         del ss[k]
     ss.update(regions=[], pts=[], ref=[], last_click=None, after=None, after_sig=None,
-              designs={}, step=STEPS[0], detected=False, wrap=set(), overrides={})
+              designs={}, step=STEPS[0], wrap=set(), overrides={}, history=[], open_id=None)
 
 
 def load_photo(up, key):
@@ -189,7 +161,7 @@ def open_project(f):
     except Exception:
         return False
     reset_work()
-    ss.update(**p, project_key=f"{f.name}-{f.size}", warn=[], detected=True)
+    ss.update(**p, project_key=f"{f.name}-{f.size}", warn=[])
     return True
 
 
@@ -276,7 +248,26 @@ st.write("")
 
 
 # --------------------------- 1. mark parts ---------------------------
-TOOLS = ["Magic", "Draw", "Scale"]
+TOOLS = ["Magic", "Draw", "Erase", "Scale"]
+
+
+def snapshot():
+    """Save the current regions so the next change can be undone (last 20 steps)."""
+    ss.history = (ss.get("history", []) + [([{**r, "mask": r["mask"].copy()} for r in ss.regions],
+                                             ss.get("open_id"))])[-20:]
+
+
+def add_to_part(mask, part):
+    """Clicks and boxes keep adding to the part being marked until it is marked done
+    (or another part type is picked); only then does the next one start, e.g. Main wall 2."""
+    snapshot()
+    cur = next((r for r in ss.regions if r["id"] == ss.get("open_id")), None)
+    if cur is not None and cur["part"] == part:
+        cur["mask"] = cur["mask"] | mask
+    else:
+        r = new_region(part, mask, "manual")
+        ss.regions.append(r)
+        ss.open_id = r["id"]
 
 
 @st.fragment
@@ -284,41 +275,46 @@ def mark_parts():
     masks = exclusive_masks(ss.regions)
     names = label_counts(ss.regions)
     canvas, tools = st.columns([3, 1.35], gap="medium")
+    part = ss.get("part_pick", PART_TYPES[0])
 
     with tools:
-        if segmentation.available():
-            if st.button("✨ Auto-detect parts (beta)", width="stretch",
-                         type="primary" if not ss.regions else "secondary",
-                         help="Finds walls, windows, doors, railings, pillars, gate, balcony, parapet and roof "
-                              "edge. Check the result and fix anything that's off. Regions you drew stay."):
-                run_detection()
-                st.rerun()
-
         tool = st.segmented_control("Tool", TOOLS, default=TOOLS[0], key="tool", width="stretch") or TOOLS[0]
         if ss.get("last_tool") != tool:      # switching tools drops half-drawn points
             ss.pts, ss.last_tool = [], tool
         with st.container(border=True):
-            if tool != "Scale":
-                part = st.selectbox("Part", PART_TYPES, key="part")
+            if tool == "Erase":
+                st.markdown('<span class="muted"><b>Drag</b> a box over anything that was selected by mistake - '
+                            'it is removed from every part. A part that is fully erased disappears from the '
+                            'list.</span>', unsafe_allow_html=True)
+            elif tool != "Scale":
+                part = st.selectbox("Part", PART_TYPES, index=PART_TYPES.index(part))
+                if part != ss.get("part_pick"):          # a new part type always starts a new part
+                    ss.part_pick, ss.open_id = part, None
+                cur = next((r for r in ss.regions if r["id"] == ss.get("open_id")), None)
                 if tool == "Magic":
                     st.slider("Colour range", 8, 40, 22, key="tol",
                               help="Lower = stricter. Raise it if only a patch got selected, lower it if it spilled over.")
-                    st.markdown(f'<span class="muted">Click once inside the {part.lower()} - the whole area '
-                                f'with a similar colour gets selected.</span>', unsafe_allow_html=True)
+                    st.markdown(f'<span class="muted">Click inside the {part.lower()}. More clicks add more '
+                                f'areas to the same {part.lower()}.</span>', unsafe_allow_html=True)
                 else:
                     st.markdown(f'<span class="muted"><b>Drag</b> a box over the {part.lower()}, or <b>click</b> '
-                                f'around an odd shape and press Finish. {len(ss.pts)} point(s) so far.</span>',
-                                unsafe_allow_html=True)
+                                f'points around an odd shape and press Close shape. {len(ss.pts)} point(s) so far.'
+                                f'</span>', unsafe_allow_html=True)
                     a, b = st.columns(2)
-                    if a.button("Finish", type="primary", disabled=len(ss.pts) < 3, width="stretch"):
-                        ss.regions.append(new_region(part, polygon_mask(ss.pts, img.shape), "manual"))
+                    if a.button("Close shape", type="primary", disabled=len(ss.pts) < 3, width="stretch"):
+                        add_to_part(polygon_mask(ss.pts, img.shape), part)
                         ss.pts = []
                         st.rerun()
                     if b.button("Undo point", disabled=not ss.pts, width="stretch"):
                         ss.pts.pop()
                         st.rerun(scope="fragment")
-                st.markdown('<span class="muted">Mark walls first, then windows and doors - a later '
-                            'region sits on top and is cut out of the wall.</span>', unsafe_allow_html=True)
+                if cur is not None:
+                    if st.button(f"✔ Done with {names[cur['id']]}", width="stretch",
+                                 help=f"The next selection starts a new {part.lower()}"):
+                        ss.open_id = None
+                        st.rerun()
+                st.markdown('<span class="muted">Windows, doors, gates and railings always stay on top of '
+                            'walls, so they are cut out of the wall automatically.</span>', unsafe_allow_html=True)
             else:
                 preset = st.selectbox("Reference object", list(REF_PRESETS), key="ref_preset")
                 ss.ref_ft = REF_PRESETS[preset] or st.number_input("Real length (ft)", 0.5, 100.0, 7.0, 0.5)
@@ -328,27 +324,37 @@ def mark_parts():
                     ss.ref = []
                     st.rerun()
 
-        h1, h2 = st.columns([3, 2], vertical_alignment="center")
-        h1.markdown("**Regions**")
-        if h2.button("↶ Undo", disabled=not ss.regions, help="Remove the last region", width="stretch"):
-            ss.regions.pop()
+        h1, h2, h3 = st.columns([1.3, 1.6, 1.7], vertical_alignment="center")
+        h1.markdown("**Parts**")
+        if h2.button("↶ Undo", disabled=not ss.get("history"), help="Undo the last change", width="stretch"):
+            ss.regions, ss.open_id = ss.history.pop()
+            st.rerun()
+        if h3.button("Clear all", disabled=not ss.regions, help="Remove every part (Undo brings them back)",
+                     width="stretch"):
+            snapshot()
+            ss.regions, ss.open_id = [], None
             st.rerun()
         if not ss.regions:
             st.markdown('<span class="muted">Nothing marked yet.</span>', unsafe_allow_html=True)
         for r in list(ss.regions):
             a, b = st.columns([5, 1], vertical_alignment="center")
+            editing = " · <i>adding</i>" if r["id"] == ss.get("open_id") else ""
             a.markdown(f'<span class="dot" style="background:{hexcol(r["part"])}"></span>{names[r["id"]]}'
-                       f' <span class="muted">· {masks[r["id"]].mean() * 100:.0f}%</span>', unsafe_allow_html=True)
-            if b.button("✕", key="del" + r["id"], help="Delete region"):
+                       f' <span class="muted">· {masks[r["id"]].mean() * 100:.0f}%{editing}</span>',
+                       unsafe_allow_html=True)
+            if b.button("✕", key="del" + r["id"], help="Delete this part"):
+                snapshot()
                 ss.regions = [x for x in ss.regions if x["id"] != r["id"]]
                 st.rerun()
 
     with canvas:
-        if ss.get("ov_sig") != [r["id"] for r in ss.regions] or ss.get("ov_img") is None:
-            ss.ov_img = to_data_url(overlay(img, ss.regions, masks, names=names))     # only re-encode when regions change
-            ss.ov_sig = [r["id"] for r in ss.regions]
+        sig = [(r["id"], int(r["mask"].sum())) for r in ss.regions]
+        if ss.get("ov_sig") != sig or ss.get("ov_img") is None:
+            ss.ov_img = to_data_url(overlay(img, ss.regions, masks, names=names))     # only re-encode when parts change
+            ss.ov_sig = sig
         hint = {"Magic": "Click inside a part · drag to move · Ctrl+scroll to zoom",
                 "Draw": "Drag for a box · click points for a shape",
+                "Erase": "Drag a box over what to remove",
                 "Scale": "Click both ends of the door · drag to move"}[tool]
         click, box = photo_canvas(ss.ov_img, W, H, tool, ss.pts, ss.ref, hint)
 
@@ -356,8 +362,14 @@ def mark_parts():
             x0, x1 = sorted((box["x0"], box["x1"]))
             y0, y1 = sorted((box["y0"], box["y1"]))
             if x1 - x0 > 3 and y1 - y0 > 3:
-                rect = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
-                ss.regions.append(new_region(ss.part, polygon_mask(rect, img.shape), "manual"))
+                rect = polygon_mask([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], img.shape)
+                if tool == "Erase":
+                    snapshot()
+                    for r in ss.regions:
+                        r["mask"] = r["mask"] & ~rect
+                    ss.regions = [r for r in ss.regions if r["mask"].sum() > 50]
+                else:
+                    add_to_part(rect, part)
                 ss.pts = []
                 st.rerun()
         if click:
@@ -368,11 +380,11 @@ def mark_parts():
                     st.rerun()     # full rerun so the new scale shows everywhere
             elif tool == "Magic":
                 m = magic_select(img, p, ss.tol)
-                if m.mean() > 0.6:
+                if m.mean() > 0.85:
                     st.toast("That selected most of the photo - try a lower colour range or the Draw tool.", icon="⚠️")
-                ss.regions.append(new_region(ss.part, m, "manual"))
+                add_to_part(m, part)
                 st.rerun()
-            else:
+            elif tool == "Draw":
                 ss.pts.append(p)
             st.rerun(scope="fragment")
 
@@ -562,6 +574,21 @@ def cost():
             column_config={"coverage_per_unit": "Covers / unit", "wastage_pct": "Wastage %",
                            "material_rate": "Material rate", "labour_rate": "Labour rate"})
         ss.catalog.update(edited)
+
+    # sanity check: doors and windows have a known size range, so they show a wrong scale at once
+    names_ = label_counts(ss.regions)
+    odd = []
+    for r in ss.regions:
+        rng = {"Door": (5.5, 9), "Window": (2, 8)}.get(r["part"])
+        rows = np.where(r["mask"].any(axis=1))[0]
+        if rng and len(rows) and measured:
+            h = (rows.max() - rows.min() + 1) * fpp
+            if not rng[0] <= h <= rng[1]:
+                odd.append(f"{names_[r['id']]} comes out {h:.1f} ft tall")
+    if odd:
+        st.warning("The scale looks off: " + "; ".join(odd) + ". Re-mark the reference in step 1 - if the door "
+                   "is partly hidden (e.g. behind a gate), use a window (4 ft) or floor height (10 ft) instead.",
+                   icon="📏")
 
     st.markdown("**Measurements**")
     st.markdown('<span class="muted">Every marked part, measured from the photo. Tick <b>All 4 sides</b> for a '
