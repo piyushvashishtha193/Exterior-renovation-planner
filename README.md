@@ -4,7 +4,7 @@ E2M AI Intern assessment – Piyush Vashishtha
 
 Upload a photo of a house front, mark the walls, pillars, railings etc., try materials on them and get a rough quantity and cost estimate before any work starts.
 
-Live demo: [add link]
+Live demo: https://exterior-renovation-planner.streamlit.app/
 
 ## Run
 
