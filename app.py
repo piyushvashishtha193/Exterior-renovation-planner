@@ -641,17 +641,36 @@ def report_step():
 {STEPS[0]: mark_step, STEPS[1]: design, STEPS[2]: cost, STEPS[3]: report_step}[step]()
 
 
+# Sidebar actions run as callbacks: they start a new photo/project and go back to step 1,
+# which has to happen before the step bar at the top of the page is drawn.
+def on_change_photo():
+    up = ss.get("change_photo")
+    ss.photo_error = None
+    if up is not None and f"{up.name}-{up.size}" != ss.get("photo_key"):
+        problems, _ = load_photo(up, f"{up.name}-{up.size}")
+        ss.photo_error = " ".join(problems) if problems else None
+
+
+def on_open_project():
+    f = ss.get("open_project_side")
+    ss.project_error = None
+    if f is not None and f"{f.name}-{f.size}" != ss.get("project_key") and not open_project(f):
+        ss.project_error = "That file isn't a valid project."
+
+
+def on_start_over():
+    ss.img = None
+    reset_work()
+
+
 def sidebar():   # drawn last, so the progress reflects this run's choices
     with st.sidebar:
         st.image(img, width="stretch")
         with st.expander("Change photo"):
-            up = st.file_uploader("New photo", type=PHOTO_TYPES, label_visibility="collapsed")
-            if up is not None and f"{up.name}-{up.size}" != ss.get("photo_key"):
-                problems, tips = load_photo(up, f"{up.name}-{up.size}")
-                if problems:
-                    st.error(" ".join(problems))
-                else:
-                    st.rerun()
+            st.file_uploader("New photo", type=PHOTO_TYPES, label_visibility="collapsed",
+                             key="change_photo", on_change=on_change_photo)
+            if ss.get("photo_error"):
+                st.error(ss.photo_error)
 
         st.markdown("**Progress**")
         chosen = any(r["material"] != "Keep original" for r in ss.regions)
@@ -665,15 +684,11 @@ def sidebar():   # drawn last, so the progress reflects this run's choices
                                                         ss.wrap, ss.overrides),
                            "renovation_project.reno", "application/octet-stream", width="stretch")
         with st.expander("Open another project"):
-            f = st.file_uploader("Open project", type=["reno"], label_visibility="collapsed")
-            if f is not None and f"{f.name}-{f.size}" != ss.get("project_key"):
-                if open_project(f):
-                    st.rerun()
-                st.error("That file isn't a valid project.")
-        if st.button("Start over", width="stretch"):
-            ss.img = None
-            reset_work()
-            st.rerun()
+            st.file_uploader("Open project", type=["reno"], label_visibility="collapsed",
+                             key="open_project_side", on_change=on_open_project)
+            if ss.get("project_error"):
+                st.error(ss.project_error)
+        st.button("Start over", width="stretch", on_click=on_start_over)
 
 
 sidebar()
