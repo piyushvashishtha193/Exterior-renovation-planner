@@ -1,0 +1,185 @@
+"""Applies materials onto the photo.
+
+Textures are generated in code and sized using the real-world scale, so a
+2x1 ft tile looks the right size on the wall. The original photo's shading
+is multiplied back in, which keeps shadows and lighting - the house still
+looks like the same house.
+"""
+import cv2
+import numpy as np
+
+
+def hex_rgb(h):
+    h = h.lstrip("#")
+    return np.array([int(h[i:i + 2], 16) for i in (0, 2, 4)], np.float32)
+
+
+def _noise(shape, sigma, amp, rng):
+    n = rng.normal(0, 1, shape[:2]).astype(np.float32)
+    n = cv2.GaussianBlur(n, (0, 0), sigma)
+    return n / (n.std() + 1e-6) * amp
+
+
+def _stone(shape, base, ppf, rng):
+    h, w = shape[:2]
+    tex = np.zeros((h, w, 3), np.float32)
+    ids = np.zeros((h, w), np.int32)
+    y, n = 0, 0
+    while y < h:
+        ch = max(6, int(rng.uniform(0.35, 0.75) * ppf))
+        x = -int(rng.uniform(0, 1) * ppf)
+        while x < w:
+            sw = max(8, int(rng.uniform(0.6, 1.6) * ppf))
+            n += 1
+            ids[y:y + ch, max(x, 0):x + sw] = n
+            tex[y:y + ch, max(x, 0):x + sw] = base * rng.uniform(0.8, 1.15)
+            x += sw
+        y += ch
+    tex += _noise(shape, 1.5, 5, rng)[..., None]
+    joint = np.zeros((h, w), bool)          # mortar where neighbouring stones meet
+    joint[1:, :] |= ids[1:, :] != ids[:-1, :]
+    joint[:, 1:] |= ids[:, 1:] != ids[:, :-1]
+    joint = cv2.dilate(joint.astype(np.uint8), np.ones((2, 2), np.uint8)) > 0
+    tex[joint] = base * 0.55
+    return tex
+
+
+def _tiles(shape, base, ppf, rng, tw=2.0, th=1.0):
+    h, w = shape[:2]
+    tex = np.zeros((h, w, 3), np.float32)
+    pw, ph = max(6, int(tw * ppf)), max(4, int(th * ppf))
+    for y in range(0, h, ph):
+        for x in range(0, w, pw):
+            tex[y:y + ph, x:x + pw] = base * rng.uniform(0.93, 1.06)
+    grout = base * 0.5 + 110   # light grout lines
+    for g in range(2):
+        tex[np.arange(g, h, ph), :] = grout
+        tex[:, np.arange(g, w, pw)] = grout
+    return tex + _noise(shape, 0.8, 4, rng)[..., None]
+
+
+def _panel(shape, base, ppf, rng):
+    h, w = shape[:2]
+    bw = max(6, int(0.5 * ppf))
+    xs = np.arange(w)
+    yy = np.arange(h)[:, None]
+    grain = 12 * np.sin(yy / 3.0 + rng.uniform(0, 6) + (xs // bw)[None, :] * 1.7)
+    tex = base[None, None, :] + grain[..., None] * 0.6
+    tex[:, xs % bw < 2] = base * 0.4
+    return tex
+
+
+def _bond(shape, base, ppf, rng, w_ft, h_ft, joint, vary, shift=0.5, jw=0.08):
+    """Running-bond pattern (bricks, slabs): rows offset by `shift` of a unit."""
+    h, w = shape[:2]
+    pw, ph = max(6, int(w_ft * ppf)), max(3, int(h_ft * ppf))
+    tex = np.zeros((h, w, 3), np.float32)
+    for row, y in enumerate(range(0, h, ph)):
+        off = int(pw * shift) if row % 2 else 0
+        for x in range(-off, w, pw):
+            tex[y:y + ph, max(x, 0):x + pw] = base * rng.uniform(1 - vary, 1 + vary)
+        tex[y:y + max(1, int(ph * jw)), :] = joint
+        for x in range(-off, w, pw):
+            if x >= 0:
+                tex[y:y + ph, x:x + max(1, int(pw * jw * ph / pw))] = joint
+    return tex
+
+
+def make_texture(kind, shape, color, ppf, seed=0, pw=None, ph=None):
+    """Returns (texture, alpha) both full-image sized. pw/ph = pattern size in ft."""
+    rng = np.random.default_rng(seed)
+    h, w = shape[:2]
+    base = hex_rgb(color)
+    alpha = np.full((h, w), 0.92, np.float32)
+
+    if kind == "paint":
+        tex = np.broadcast_to(base, (h, w, 3)).copy()
+    elif kind == "texture":
+        tex = base + _noise(shape, 1.0, 7, rng)[..., None] + _noise(shape, 4, 3, rng)[..., None]
+    elif kind == "stone":
+        tex = _stone(shape, base, ppf, rng)
+    elif kind == "tiles":
+        tex = _tiles(shape, base, ppf, rng, pw or 2.0, ph or 1.0)
+    elif kind == "brick":
+        tex = _bond(shape, base, ppf, rng, pw or 0.75, ph or 0.25, np.array([205, 198, 186], np.float32), 0.14)
+        tex += _noise(shape, 0.8, 6, rng)[..., None]
+    elif kind == "slab":
+        tex = _bond(shape, base, ppf, rng, pw or 2, ph or 2, base * 0.8, 0.04, shift=0, jw=0.015)
+        tex += _noise(shape, 0.7, 9, rng)[..., None] + _noise(shape, 6, 3, rng)[..., None]   # granite speckle
+    elif kind == "concrete":
+        tex = base + _noise(shape, 1.5, 4, rng)[..., None] + _noise(shape, 14, 3, rng)[..., None]
+        p = max(8, int(4 * ppf))                                   # formwork tie holes
+        for y in range(p // 2, h, p):
+            for x in range(p // 2, w, p):
+                cv2.circle(tex, (x, y), max(1, int(0.05 * ppf)), (base * 0.55).tolist(), -1)
+    elif kind == "acp":
+        tex = np.broadcast_to(base, (h, w, 3)).copy() + _noise(shape, 30, 3, rng)[..., None]
+        gx, gy = max(8, int((pw or 4) * ppf)), max(8, int((ph or 2) * ppf))
+        tex[:, np.arange(w) % gx < 2] = base * 0.45
+        tex[np.arange(h) % gy < 2, :] = base * 0.45
+    elif kind == "planks":
+        bh = max(4, int((ph or 0.5) * ppf))
+        yy = np.arange(h)[:, None]
+        grain = 10 * np.sin(np.arange(w)[None, :] / 5.0 + (yy // bh) * 2.3) * np.sin(yy / 2.0)
+        tex = base[None, None, :] + grain[..., None] * 0.5
+        for i, y in enumerate(range(0, h, bh)):
+            tex[y:y + bh] *= rng.uniform(0.88, 1.1)
+        tex[np.arange(h) % bh < 2, :] = base * 0.4
+    elif kind == "louvers":
+        bh = max(4, int((ph or 0.4) * ppf))
+        y = (np.arange(h) % bh) / bh
+        shade = np.where(y < 0.7, 1.0 - 0.35 * y, 0.35)            # slat lit from above, dark gap below
+        tex = base[None, None, :] * (1.4 * shade[:, None, None]) * np.ones((1, w, 1))
+    elif kind == "panel":
+        tex = _panel(shape, base, ppf, rng)
+    elif kind == "glass_railing":
+        tex = np.broadcast_to(base, (h, w, 3)).copy()
+        alpha[:] = 0.40
+        posts = (np.arange(w) % max(8, int(4 * ppf))) < 3
+        tex[:, posts] = (60, 60, 60)
+        alpha[:, posts] = 0.95
+    elif kind == "metal_railing":
+        tex = np.broadcast_to(base, (h, w, 3)).copy()
+        bars = (np.arange(w) % max(4, int(0.35 * ppf))) < max(2, int(0.05 * ppf))
+        alpha[:] = 0.0
+        alpha[:, bars] = 0.95
+    else:
+        raise ValueError(kind)
+    return tex.clip(0, 255), alpha
+
+
+def apply_design(img, regions, masks, catalog, ppf):
+    out = img.astype(np.float32)
+    gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    smooth = cv2.GaussianBlur(gray, (0, 0), max(img.shape[:2]) / 120)
+
+    for i, r in enumerate(regions):
+        mat = r.get("material")
+        m = masks[r["id"]]
+        if not mat or mat == "Keep original" or not m.any():
+            continue
+        row = catalog.loc[mat]
+        pw = row.get("pattern_w") if row.get("pattern_w") == row.get("pattern_w") else None
+        ph = row.get("pattern_h") if row.get("pattern_h") == row.get("pattern_h") else None
+        tex, a = make_texture(row["render"], img.shape, r.get("color") or row["color"], ppf, seed=i, pw=pw, ph=ph)
+
+        # Keep the photo's light and shadow, not its old surface texture: the broad lighting
+        # (sun, shade, shadows of plants) comes from a blurred copy; old fine detail such as
+        # brick joints is kept only faintly, the way a new finish would cover it.
+        light = np.clip(smooth / (smooth[m].mean() + 1e-6), 0.5, 1.3)
+        light = np.where(light > 1, 1 + (light - 1) * 0.5, light)   # soften highlights so light colours don't burn out
+        detail = np.clip(gray / (smooth + 1e-6), 0.7, 1.3) ** 0.25
+        res = tex * (light * detail)[..., None]
+
+        soft = cv2.GaussianBlur(m.astype(np.float32), (5, 5), 0)
+        a = (a * soft)[..., None]
+        out = out * (1 - a) + res * a
+    return out.clip(0, 255).astype(np.uint8)
+
+
+def split_view(before, after, frac):
+    x = int(before.shape[1] * frac)
+    out = after.copy()
+    out[:, :x] = before[:, :x]
+    out[:, max(x - 2, 0):x + 2] = 255
+    return out
