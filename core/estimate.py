@@ -9,6 +9,7 @@ labour       = net x labour rate        (labour is paid on actual work, not wast
 """
 import math
 
+import cv2
 import numpy as np
 import pandas as pd
 
@@ -45,8 +46,9 @@ def measure_table(regions, masks, names, ft_per_px, wrap=None, overrides=None):
     rows, effective = [], {}
     for r in regions:
         area, length = measure(masks[r["id"]], ft_per_px)
-        rows_ = np.where(masks[r["id"]].any(axis=1))[0]
-        height = (rows_.max() - rows_.min() + 1) * ft_per_px if len(rows_) else 0.0
+        # height of the tallest piece (one part can hold several windows or pillars)
+        n, _, stats, _ = cv2.connectedComponentsWithStats(masks[r["id"]].astype(np.uint8))
+        height = max((stats[i][3] for i in range(1, n)), default=0) * ft_per_px
         is_rail = r["part"] == "Railing"
         if r["part"] == "Pillar" and r["id"] in wrap:
             area *= 4
