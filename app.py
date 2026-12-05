@@ -1,5 +1,6 @@
 import base64
 import io
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -47,9 +48,22 @@ def get_models():
     return segmentation.load_models()
 
 
+@st.cache_resource(show_spinner=False)
+def warm_up():
+    """Start downloading/loading the detection model as soon as the app opens, so it is
+    usually ready by the time a photo is picked. Runs once per server."""
+    if segmentation.available():
+        threading.Thread(target=get_models, daemon=True).start()
+    return True
+
+
+warm_up()
+
+
 def run_detection():
     """Finds the facade parts. Runs by itself once per photo; manual regions are kept."""
-    with st.spinner("Finding walls, windows, doors, balconies and pillars... (first run downloads the models)"):
+    with st.spinner("Finding walls, windows, doors, balconies and pillars... "
+                    "(the very first run downloads the model, about 30 seconds)"):
         found, notes = segmentation.detect(ss.img, get_models())
     ss.regions = found + [r for r in ss.regions if r["source"] == "manual"]
     ss.detected = True
@@ -226,7 +240,7 @@ if ss.img is None:
                     st.rerun()
         samples = sorted(p for p in (ROOT / "samples").glob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"))
         if samples:
-            st.markdown('<span class="muted">No photo available right now? Try a sample:</span>', unsafe_allow_html=True)
+            st.markdown('<span class="muted">No photo handy? Try a sample:</span>', unsafe_allow_html=True)
             cols = st.columns(len(samples[:3]))
             for col, p in zip(cols, samples[:3]):
                 if col.button("🏡 " + SAMPLE_LABELS.get(p.stem, p.stem.replace("-", " ").capitalize()),
@@ -251,9 +265,6 @@ if ss.img is None:
 img = ss.img
 H, W = img.shape[:2]
 surfaces = [r for r in ss.regions if r["part"] != "Window"]   # windows stay as they are
-if segmentation.available() and not ss.get("detected"):
-    run_detection()
-    st.rerun()
 fpp, measured = ft_per_px()
 refresh_preview()
 
@@ -276,8 +287,10 @@ def mark_parts():
 
     with tools:
         if segmentation.available():
-            if st.button("✨ Detect parts again", width="stretch",
-                         help="Replaces the auto-detected regions; the ones you drew stay."):
+            if st.button("✨ Auto-detect parts (beta)", width="stretch",
+                         type="primary" if not ss.regions else "secondary",
+                         help="Finds walls, windows, doors, railings, pillars, gate, balcony, parapet and roof "
+                              "edge. Check the result and fix anything that's off. Regions you drew stay."):
                 run_detection()
                 st.rerun()
 

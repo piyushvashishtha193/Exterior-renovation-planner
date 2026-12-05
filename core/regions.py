@@ -84,8 +84,8 @@ def magic_select(img, point, tolerance=22):
 
     Works on textured surfaces too (brick, stone): the photo is blurred so the texture
     averages out, colours are compared in LAB, and mortar lines are closed up. On a
-    coloured surface brightness counts for less, so the shaded part of the same wall is
-    still picked; on grey/white parts (doors, frames) brightness is what tells them apart.
+    textured surface (brick, stone) brightness counts for less, so the shaded part of the same
+    wall is still picked; on smooth painted parts brightness is what tells cream from taupe.
     Small holes are filled; big holes such as windows inside a wall are kept.
     """
     h, w = img.shape[:2]
@@ -94,8 +94,9 @@ def magic_select(img, point, tolerance=22):
     lab = cv2.cvtColor(cv2.blur(img, (7, 7)), cv2.COLOR_RGB2LAB).astype(np.float32)
     r = 10
     seed = lab[max(y - r, 0):y + r + 1, max(x - r, 0):x + r + 1].reshape(-1, 3).mean(0)
-    chroma = np.hypot(seed[1] - 128, seed[2] - 128)
-    wl = 0.35 if chroma > 12 else 1.0
+    gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    texture = gray[max(y - 12, 0):y + 13, max(x - 12, 0):x + 13].std()
+    wl = 0.35 if texture > 20 else 1.0     # brick/stone: ignore light & shade; smooth paint: brightness matters
     d = np.sqrt((wl * (lab[..., 0] - seed[0])) ** 2 + (lab[..., 1] - seed[1]) ** 2 + (lab[..., 2] - seed[2]) ** 2)
     m = cv2.morphologyEx((d < tolerance).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))

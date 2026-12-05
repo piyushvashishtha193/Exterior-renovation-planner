@@ -151,7 +151,7 @@ def make_texture(kind, shape, color, ppf, seed=0, pw=None, ph=None):
 def apply_design(img, regions, masks, catalog, ppf):
     out = img.astype(np.float32)
     gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY).astype(np.float32)
-    smooth = cv2.GaussianBlur(gray, (0, 0), max(img.shape[:2]) / 120)
+    sig = max(img.shape[:2]) / 120
 
     for i, r in enumerate(regions):
         mat = r.get("material")
@@ -164,8 +164,11 @@ def apply_design(img, regions, masks, catalog, ppf):
         tex, a = make_texture(row["render"], img.shape, r.get("color") or row["color"], ppf, seed=i, pw=pw, ph=ph)
 
         # Keep the photo's light and shadow, not its old surface texture: the broad lighting
-        # (sun, shade, shadows of plants) comes from a blurred copy; old fine detail such as
-        # brick joints is kept only faintly, the way a new finish would cover it.
+        # (sun, shade, shadows of plants) comes from a blurred copy made only from this
+        # region's own pixels, so dark neighbours like windows don't leave halos; old fine
+        # detail such as brick joints is kept only faintly, the way a new finish covers it.
+        mf = m.astype(np.float32)
+        smooth = cv2.GaussianBlur(gray * mf, (0, 0), sig) / (cv2.GaussianBlur(mf, (0, 0), sig) + 1e-6)
         light = np.clip(smooth / (smooth[m].mean() + 1e-6), 0.5, 1.3)
         light = np.where(light > 1, 1 + (light - 1) * 0.5, light)   # soften highlights so light colours don't burn out
         detail = np.clip(gray / (smooth + 1e-6), 0.7, 1.3) ** 0.25

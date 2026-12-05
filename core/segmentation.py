@@ -1,7 +1,9 @@
 """Finds the facade parts automatically after upload.
 
 - SegFormer (ADE20K): walls, windows, doors, railings, pillars, gate/fence
-- CLIPSeg (text-prompted): balconies and parapet walls, which ADE20K has no class for
+- Balconies and parapets (ADE20K has no class for them): by default from simple rules -
+  the slab under a detected railing is a balcony, the top band of the building is the
+  parapet. Setting RENO_FULL=1 uses CLIPSeg (text-prompted, ~600 MB extra download) instead.
 - Roof edge: the top band of the building outline
 
 Everything here is optional - without torch the app still works with manual marking.
@@ -49,7 +51,7 @@ def load_models():
                          SegformerForSemanticSegmentation.from_pretrained(SEGFORMER_ID).eval())
     except Exception:
         pass
-    if os.environ.get("RENO_LIGHT"):       # skip the bigger model on low-memory hosting
+    if not os.environ.get("RENO_FULL"):    # CLIPSeg is a big download; the rules below are used instead
         return models
     try:
         models["clip"] = (CLIPSegProcessor.from_pretrained(CLIPSEG_ID),
@@ -124,6 +126,62 @@ def roof_edge(building, thickness_frac=0.025):
     return _clean(m, 3)
 
 
+def balcony_from_railing(railing, building):
+    """A balcony slab sits right under its railing: take a band below each railing piece."""
+    h, w = railing.shape
+    out = np.zeros_like(railing)
+    n, _, stats, _ = cv2.connectedComponentsWithStats(railing.astype(np.uint8))
+    for i in range(1, n):
+        x0, y0, bw, bh, _ = stats[i]
+        if bw < 0.05 * w:
+            continue
+        band = max(6, int(bh * 0.8))
+        out[y0 + bh:min(y0 + bh + band, h), x0:x0 + bw] = True
+    return out & building
+
+
+def parapet_band(building, frac=0.06):
+    """Parapet = the top band of the building, about 6% of its height."""
+    rows = np.where(building.any(axis=1))[0]
+    if len(rows) == 0:
+        return np.zeros_like(building)
+    band = max(6, int((rows.max() - rows.min()) * frac))
+    m = np.zeros_like(building)
+    top = building.argmax(axis=0)
+    upper = rows.min() + 0.4 * (rows.max() - rows.min())     # skip low parts like a boundary wall
+    for x in np.where(building.any(axis=0))[0]:
+        if top[x] > upper:
+            continue
+        m[top[x]:top[x] + band, x] = building[top[x]:top[x] + band, x]
+    return _clean(m, 3)
+
+
+def split_openings(img, wall, keep_out):
+    """Model masks for 'building' often cover the whole house, windows and gates included.
+    Pixels much darker than the wall (glass, iron gates, railings) are taken out of the wall,
+    and dark, roughly rectangular blobs become windows. Returns (wall, windows)."""
+    if not wall.any():
+        return wall, np.zeros_like(wall), np.zeros_like(wall)
+    gray = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_RGB2GRAY), (0, 0), 2)
+    dark = (gray < 0.55 * np.median(gray[wall])) & wall
+    dark = _clean(dark, 5)
+    wall = wall & ~cv2.dilate(dark.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    wins, gate = np.zeros_like(wall), np.zeros_like(wall)
+    rows = np.where(wall.any(axis=1))[0]
+    bottom = rows.max() if len(rows) else wall.shape[0]
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(dark.astype(np.uint8))
+    for i in range(1, n):
+        x0, y0, bw, bh, a = stats[i]
+        piece = lab == i
+        if a < 0.002 * wall.size or a / (bw * bh) < 0.55 or (piece & keep_out).mean() > 0:
+            continue                      # too small, too ragged (railing bars), or already a door/gate
+        if y0 + bh >= bottom - 0.03 * wall.shape[0] and bw > 0.15 * wall.shape[1]:
+            gate |= piece                 # wide and standing on the ground
+        else:
+            wins |= piece
+    return wall, wins, gate
+
+
 def detect(img, models, min_frac=0.003):
     """Returns (regions, notes). notes lists what could not be detected."""
     found, notes = {}, []
@@ -137,14 +195,26 @@ def detect(img, models, min_frac=0.003):
 
     building = found.get("Main wall", np.zeros(img.shape[:2], bool))
     if building.any():
+        keep_out = np.zeros_like(building)
+        for p in ("Door", "Gate", "Railing", "Window"):
+            if p in found:
+                keep_out |= found[p]
+        wall, wins, gate = split_openings(img, building & ~keep_out, keep_out)
+        found["Main wall"] = wall
+        found["Window"] = found.get("Window", np.zeros_like(building)) | wins
+        found["Gate"] = found.get("Gate", np.zeros_like(building)) | gate
         found["Roof edge"] = roof_edge(building)
+        clip_done = False
         if "clip" in models:
             try:
                 found.update(_clipseg(img, *models["clip"], building))
+                clip_done = True
             except Exception:
-                notes.append("balcony/parapet detection failed")
-        else:
-            notes.append("balcony/parapet model not loaded")
+                pass
+        if not clip_done:
+            found["Parapet"] = parapet_band(building)
+            if "Railing" in found:
+                found["Balcony"] = balcony_from_railing(found["Railing"], building)
 
     regions = [new_region(part, found[part], "auto") for part in ORDER
                if part in found and found[part].mean() >= min_frac]
