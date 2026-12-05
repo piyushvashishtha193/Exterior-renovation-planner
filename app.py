@@ -199,8 +199,13 @@ if ss.img is None:
                 load_photo(ups[0], f"{ups[0].name}-{ups[0].size}")
                 st.rerun()
             elif not usable:
-                st.error("None of these photos can be used. " + " ".join(cands[0]["problems"]))
-                st.markdown("\n".join("- " + t for t in cands[0]["tips"]))
+                if len(cands) == 1:
+                    st.error("This photo can't be used. " + " ".join(cands[0]["problems"]))
+                else:
+                    st.error("None of these photos can be used.\n\n" + "\n".join(
+                        f"- **{c['file'].name}**: {' '.join(c['problems'])}" for c in cands))
+                tips = list(dict.fromkeys(t for c in cands for t in c["tips"]))
+                st.markdown("\n".join("- " + t for t in tips))
             else:
                 best = max(usable, key=lambda c: c["score"])
                 cols = st.columns(min(len(cands), 4))
@@ -573,7 +578,7 @@ def cost():
     if "Pillar" not in parts.values():
         shown = shown.drop(columns=["All 4 sides"])
     edited = st.data_editor(
-        shown, hide_index=True, width="stretch", key="meas",
+        shown, hide_index=True, width="stretch", key="meas", placeholder="–",
         disabled=["Region", "Area (sqft)", "Length (ft)", "Height (ft)"],
         column_config={"All 4 sides": st.column_config.CheckboxColumn(help="Pillars only"),
                        "Length (ft)": st.column_config.NumberColumn(help="Railings only"),

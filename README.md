@@ -21,9 +21,9 @@ pytest
    - *Magic*: click inside a part and the area of similar colour around it is selected. More clicks add to the same part until you press *Done*; the next click then starts a new one (Main wall 2).
    - *Draw*: drag a box, or click points around an odd shape and close it.
    - *Erase*: drag a box over anything selected by mistake.
-   - *Scale*: click the top and bottom of the main door (7 ft).
+   - *Scale*: click both ends of something with a known size – main door (7 ft), window (4 ft), floor to floor (10 ft) or your own length.
    Windows, doors, gates and railings always stay on top of walls, so they are cut out of the wall whatever order they are marked in. Undo goes back step by step, Clear all starts over.
-3. **Design**: pick a material and colour for each part – 16 materials, each only offered where it fits, with a guide to where they suit, how long they last and their upkeep. Different combinations can be saved and switched. Press and hold the photo to see the new design, or compare side by side.
+3. **Design**: pick a material and colour for each part – 18 materials, each only offered where it fits, with a guide to where they suit, how long they last and their upkeep. Different combinations can be saved and switched. Press and hold the photo to see the new design, or compare side by side.
 4. **Cost**: area of every part, quantities with wastage and coverage, material + labour cost, totals per category. Rates can be edited. You can enter your own measurement for any part.
 5. **Report**: PDF with before/after, measurements, quantities and costs. Projects can be saved as a `.reno` file and opened later.
 
@@ -43,9 +43,10 @@ Rates in `data/materials.csv` are rough Indian market figures.
 ## Limitations
 
 - One photo gives one scale; walls further back or at an angle come out wrong.
-- Only the front is measured.
-- The door size is assumed (±7% on length, ±14% on area).
+- Only the front is measured. Pillars can be counted on all 4 sides with a tick.
+- The reference size is assumed (a door that is really 6.5 ft instead of 7 ft gives about 7% error on lengths and 14% on areas).
 - Parts are marked with help (Magic) rather than detected fully automatically. I tried a SegFormer model for that, but on house photos it often took the whole house as one wall, so I left it out of this version.
+- Magic can spill into a touching part of a similar colour (for example a dark door into a dark roof edge). Erase or Draw fixes it.
 - No scaffolding, primer, repair or transport costs. Estimates are advisory.
 
 ## Code
