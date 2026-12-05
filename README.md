@@ -62,4 +62,4 @@ core/project.py       save / open projects
 data/materials.csv    materials and rates
 ```
 
-Samples: brick house photo by Viktor Forgacs (Unsplash); the Indian house is an AI-generated image used only for the demo.
+Both sample houses are AI-generated images, used only for the demo.
