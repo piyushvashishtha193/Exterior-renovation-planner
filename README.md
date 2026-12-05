@@ -14,17 +14,15 @@ streamlit run app.py
 pytest
 ```
 
-The requirements install CPU-only torch for the auto-detect button. Everything else works without it.
-
 ## How it works
 
 1. **Upload** one or more photos. Blurry, dark or tiny photos are rejected with a reason; if there are several, the clearest one is used. Two sample houses are on the start page.
 2. **Mark parts**
-   - *Auto-detect (beta)*: SegFormer (ADE20K) finds walls, windows, doors, railings, pillars and gates. Balcony = slab under a railing, parapet/roof edge = top of the building. Dark areas inside a wall (glass, gates) are cut out of it.
-   - *Magic*: click inside a part and the area of similar colour around it is selected.
-   - *Draw*: drag a box, or click points around odd shapes.
+   - *Magic*: click inside a part and the area of similar colour around it is selected. More clicks add to the same part until you press *Done*; the next click then starts a new one (Main wall 2).
+   - *Draw*: drag a box, or click points around an odd shape and close it.
+   - *Erase*: drag a box over anything selected by mistake.
    - *Scale*: click the top and bottom of the main door (7 ft).
-   A part marked later sits on top of earlier ones, so windows drawn over a wall are removed from the wall.
+   Windows, doors, gates and railings always stay on top of walls, so they are cut out of the wall whatever order they are marked in. Undo goes back step by step, Clear all starts over.
 3. **Design**: pick a style (Modern grey, Warm earthy, Classic white, Contemporary wood) or set materials yourself – 16 materials, each only offered where it fits. Press and hold the photo to see the new design, or compare side by side.
 4. **Cost**: area of every part, quantities with wastage and coverage, material + labour cost, totals per category. Rates can be edited. You can enter your own measurement for any part.
 5. **Report**: PDF with before/after, measurements, quantities and costs. Projects can be saved as a `.reno` file and opened later.
@@ -47,7 +45,7 @@ Rates in `data/materials.csv` are rough Indian market figures.
 - One photo gives one scale; walls further back or at an angle come out wrong.
 - Only the front is measured.
 - The door size is assumed (±7% on length, ±14% on area).
-- Auto-detect and Magic need checking on busy photos.
+- Parts are marked with help (Magic) rather than detected fully automatically. I tried a SegFormer model for that, but on house photos it often took the whole house as one wall, so I left it out of this version.
 - No scaffolding, primer, repair or transport costs. Estimates are advisory.
 
 ## Code
@@ -56,7 +54,6 @@ Rates in `data/materials.csv` are rough Indian market figures.
 app.py                Streamlit UI
 core/quality.py       photo checks and scoring
 core/canvas.py        photo viewer (zoom, magnifier, clicks)
-core/segmentation.py  auto-detect
 core/regions.py       masks, Magic select, overlaps
 core/render.py        draws materials on the photo
 core/estimate.py      area, quantity, cost

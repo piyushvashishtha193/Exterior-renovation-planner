@@ -77,3 +77,12 @@ def test_measure_table_wrap_and_override():
     assert eff[regs[1]["id"]][0] == pytest.approx(500 * 0.01 * 4)  # pillar, all 4 sides
     assert eff[regs[2]["id"]][1] == 9.0                         # railing length override
     assert len(t) == 3
+
+
+def test_window_stays_on_top_even_if_marked_first():
+    win = np.zeros((100, 100), bool); win[10:30, 10:30] = True
+    wall = np.ones((100, 100), bool)
+    regions = [new_region("Window", win, "manual"), new_region("Main wall", wall, "manual")]
+    m = exclusive_masks(regions)
+    assert m[regions[0]["id"]].sum() == 400
+    assert m[regions[1]["id"]].sum() == 10000 - 400
