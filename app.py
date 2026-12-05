@@ -2,6 +2,7 @@ import base64
 import io
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -524,20 +525,24 @@ def cost():
                            "material_rate": "Material rate", "labour_rate": "Labour rate"})
         ss.catalog.update(edited)
 
-    # sanity check: doors and windows have a known size range, so they show a wrong scale at once
-    names_ = label_counts(ss.regions)
-    odd = []
-    for r in ss.regions:
-        rng = {"Door": (5.5, 9), "Window": (2, 8)}.get(r["part"])
-        rows = np.where(r["mask"].any(axis=1))[0]
-        if rng and len(rows) and measured:
-            h = (rows.max() - rows.min() + 1) * fpp
-            if not rng[0] <= h <= rng[1]:
-                odd.append(f"{names_[r['id']]} comes out {h:.1f} ft tall")
-    if odd:
-        st.warning("The scale looks off: " + "; ".join(odd) + ". Re-mark the reference in step 1 - if the door "
-                   "is partly hidden (e.g. behind a gate), use a window (4 ft) or floor height (10 ft) instead.",
-                   icon="📏")
+    # Sanity check: windows and doors have a known height range, so a wrong scale shows at once.
+    # Each window/door is measured on its own (one part can hold several), windows are preferred
+    # because a door is often partly hidden behind a gate.
+    def heights(part):
+        out = []
+        for r in ss.regions:
+            if r["part"] != part:
+                continue
+            n, _, stats, _ = cv2.connectedComponentsWithStats(r["mask"].astype(np.uint8))
+            out += [stats[i][3] * fpp for i in range(1, n) if stats[i][4] > 150]
+        return out
+    if measured:
+        wins, doors = heights("Window"), heights("Door")
+        hs, (lo, hi), what = (wins, (2, 8), "windows") if wins else (doors, (5.5, 9), "the door")
+        if hs and not lo <= float(np.median(hs)) <= hi:
+            st.warning(f"The scale looks off: {what} come out about {np.median(hs):.1f} ft tall. Re-mark the "
+                       "reference in step 1 - if the door is partly hidden (e.g. behind a gate), use a window "
+                       "(4 ft) or floor height (10 ft) instead.", icon="📏")
 
     st.markdown("**Measurements**")
     st.markdown('<span class="muted">Every marked part, measured from the photo. Tick <b>All 4 sides</b> for a '
