@@ -64,7 +64,8 @@ def measure_table(regions, masks, names, ft_per_px, wrap=None, overrides=None):
                      "Height (ft)": round(height, 1),
                      "All 4 sides": r["id"] in wrap,
                      "Your measurement": ov if ov else float("nan")})
-    return pd.DataFrame(rows), effective
+    cols = ["id", "Region", "Area (sqft)", "Length (ft)", "Height (ft)", "All 4 sides", "Your measurement"]
+    return pd.DataFrame(rows, columns=cols), effective
 
 
 def line_item(net, row):
