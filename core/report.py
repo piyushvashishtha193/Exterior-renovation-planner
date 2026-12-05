@@ -38,7 +38,7 @@ def build_pdf(before, after, est, summ, scale_note, project="Exterior renovation
     pdf.set_font("Helvetica", "B", 16)
     pdf.cell(0, 9, project, new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("Helvetica", "", 9)
-    pdf.cell(0, 5, f"Pre-construction estimate - {date.today():%d %b %Y}", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 5, f"Prepared on {date.today():%d %b %Y}", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(3)
     y = pdf.get_y()
     pdf.set_font("Helvetica", "B", 10)
@@ -49,20 +49,31 @@ def build_pdf(before, after, est, summ, scale_note, project="Exterior renovation
     pdf.set_y(y + 8 + max(h1, h2))
 
     if measurements is not None and not measurements.empty:
-        pdf.add_page()
+        m = measurements.copy()
+        # leave out columns that are empty for this house (no railings, no pillars ticked, no own measurements)
+        if m["Length (ft)"].isna().all():
+            m = m.drop(columns=["Length (ft)"])
+        if not m["All 4 sides"].any():
+            m = m.drop(columns=["All 4 sides"])
+        else:
+            m["All 4 sides"] = m["All 4 sides"].map(lambda v: "yes" if v else "")
+        if m["Your measurement"].isna().all():
+            m = m.drop(columns=["Your measurement"])
+        m = m.fillna("").astype(str).replace({"nan": "", "None": ""})
+        if pdf.get_y() + 20 + 6 * len(m) > pdf.h - 12:
+            pdf.add_page()
         pdf.set_font("Helvetica", "B", 12)
         pdf.cell(0, 8, "Measured surfaces", new_x="LMARGIN", new_y="NEXT")
-        m = measurements.copy()
-        m["All 4 sides"] = m["All 4 sides"].map(lambda v: "yes" if v else "")
-        m = m.fillna("").astype(str).replace({"nan": "", "None": ""})
-        _table(pdf, m, [45, 35, 30, 30, 30, 45])
+        widths = {"Region": 45, "Area (sqft)": 35, "Length (ft)": 30, "Height (ft)": 30,
+                  "All 4 sides": 30, "Your measurement": 45}
+        _table(pdf, m, [widths[c] for c in m.columns])
 
     pdf.add_page()
     pdf.set_font("Helvetica", "B", 12)
     pdf.cell(0, 8, "Materials and quantities", new_x="LMARGIN", new_y="NEXT")
     money = ("Material cost", "Labour cost", "Total")
     cols = ["Region", "Material", "Measured", "Measure unit", "Wastage %", "Qty to buy", "Unit", "Covers", *money]
-    _table(pdf, est[cols], [26, 52, 18, 18, 17, 18, 13, 33, 27, 27, 28], money)
+    _table(pdf, est[cols], [26, 52, 18, 24, 17, 18, 13, 27, 27, 27, 28], money)
 
     pdf.ln(5)
     pdf.set_font("Helvetica", "B", 12)

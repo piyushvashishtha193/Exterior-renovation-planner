@@ -29,10 +29,10 @@ def check_image(img):
 
     if sharpness < BLUR_REJECT:
         ok = False
-        problems.append("Image is too blurry to detect edges.")
+        problems.append("Photo is too blurry to use.")
         tips.append("Hold the phone steady, tap to focus on the wall, and retake.")
     elif sharpness < BLUR_WARN:
-        problems.append("Image is slightly blurry - detection may be rough.")
+        problems.append("Photo is slightly blurry - edges may be harder to mark.")
 
     if brightness < 45:
         problems.append("Photo is very dark.")
