@@ -8,7 +8,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 from PIL import Image
 
-from core import estimate, project, quality, render, report, styles
+from core import estimate, project, quality, render, report
 from core.canvas import photo_canvas, to_data_url
 from core.regions import (PART_COLORS, magic_select, PART_TYPES, exclusive_masks, label_counts,
                           new_region, overlay, polygon_mask)
@@ -419,48 +419,6 @@ def load_design(name):
     sync_widgets()
 
 
-def apply_style(style=None):
-    style = style or ss.get("style_pick")
-    if not style:
-        return
-    ss.style_pick = style
-    p = styles.picks(style, ss.regions, ss.catalog)
-    for r in ss.regions:
-        if r["part"] != "Window":
-            r["material"], r["color"] = p[r["id"]]
-            if r["material"] != "Keep original" and not r["color"]:
-                r["color"] = ss.catalog.loc[r["material"], "color"]
-    sync_widgets()
-
-
-def style_gallery():
-    """Renders every style on the user's own house, with its total cost (brief 1.2 / 5.3)."""
-    masks = exclusive_masks(ss.regions)
-    names = label_counts(ss.regions)
-    _, effective = measurements()
-    sig = (tuple(r["id"] for r in ss.regions), round(fpp, 6),
-           ss.catalog[["material_rate", "labour_rate"]].to_numpy().tobytes(), tuple(sorted(effective.items())))
-    if ss.get("gal_sig") != sig:
-        small, smasks = styles.half(img, masks)
-        gal = {}
-        with st.spinner("Rendering your house in each style..."):
-            for name in styles.STYLES:
-                p = styles.picks(name, ss.regions, ss.catalog)
-                regs = [{**r, "material": p[r["id"]][0], "color": p[r["id"]][1]} for r in ss.regions]
-                pic = render.apply_design(small, regs, smasks, ss.catalog, 0.5 / fpp)
-                est = estimate.build_estimate(regs, masks, names, ss.catalog, fpp, effective)
-                gal[name] = (pic, 0 if est.empty else est["Total"].sum())
-        ss.gallery, ss.gal_sig = gal, sig
-    cols = st.columns(2)
-    for i, (name, (pic, total)) in enumerate(ss.gallery.items()):
-        with cols[i % 2].container(border=True):
-            st.image(pic, width="stretch")
-            a, b = st.columns([3, 2], vertical_alignment="center")
-            a.markdown(f"**{name}** · ₹{total:,.0f}<br><span class='muted'>{styles.STYLES[name]['desc']}</span>",
-                       unsafe_allow_html=True)
-            b.button("Use this style", key="use" + name, on_click=apply_style, args=(name,), width="stretch")
-
-
 def material_guide():
     g = ss.catalog.reset_index()
     guide = pd.DataFrame({
@@ -502,17 +460,8 @@ def design():
         return
     names = label_counts(ss.regions)
 
-    st.markdown("**Pick a design style**")
-    st.markdown('<span class="muted">Each style fills every part with a matching set of materials and colours. '
-                'Change anything you like afterwards.</span>', unsafe_allow_html=True)
-    st.pills("Design style", list(styles.STYLES), key="style_pick", on_change=apply_style,
-             label_visibility="collapsed")
-    show = st.toggle("Compare all styles on my house", key="show_gallery")
     with st.expander("📘 Material guide - which material suits where, how long it lasts, upkeep and rates"):
         material_guide()
-    if show:
-        style_gallery()
-    st.divider()
 
     left, right = st.columns([1.1, 2], gap="large")
 
