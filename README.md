@@ -23,7 +23,7 @@ pytest
    - *Erase*: drag a box over anything selected by mistake.
    - *Scale*: click the top and bottom of the main door (7 ft).
    Windows, doors, gates and railings always stay on top of walls, so they are cut out of the wall whatever order they are marked in. Undo goes back step by step, Clear all starts over.
-3. **Design**: pick a style (Modern grey, Warm earthy, Classic white, Contemporary wood) or set materials yourself – 16 materials, each only offered where it fits. Press and hold the photo to see the new design, or compare side by side.
+3. **Design**: pick a material and colour for each part – 16 materials, each only offered where it fits, with a guide to where they suit, how long they last and their upkeep. Different combinations can be saved and switched. Press and hold the photo to see the new design, or compare side by side.
 4. **Cost**: area of every part, quantities with wastage and coverage, material + labour cost, totals per category. Rates can be edited. You can enter your own measurement for any part.
 5. **Report**: PDF with before/after, measurements, quantities and costs. Projects can be saved as a `.reno` file and opened later.
 
@@ -57,7 +57,6 @@ core/canvas.py        photo viewer (zoom, magnifier, clicks)
 core/regions.py       masks, Magic select, overlaps
 core/render.py        draws materials on the photo
 core/estimate.py      area, quantity, cost
-core/styles.py        design styles
 core/report.py        PDF
 core/project.py       save / open projects
 data/materials.csv    materials and rates
