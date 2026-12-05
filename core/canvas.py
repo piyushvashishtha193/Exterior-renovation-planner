@@ -1,0 +1,192 @@
+"""Photo viewer used for marking: zoom like a PDF viewer (- 100% +, Ctrl+scroll),
+drag to pan, a magnifier next to the cursor, and click / drag events sent back
+to Python in photo pixel coordinates.
+
+Built on st.components.v2, so the JS runs directly on the page (no iframe).
+"""
+import base64
+import io
+
+import streamlit as st
+from PIL import Image
+
+CSS = """
+.pc-root { font-family: inherit; user-select: none; -webkit-user-select: none; }
+.pc-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+.pc-bar button { border: 1px solid var(--st-border-color, #E2DED5); background: #fff; border-radius: 8px;
+  height: 32px; min-width: 32px; padding: 0 10px; cursor: pointer; font-size: 14px; color: #1F2328; }
+.pc-bar button:hover { border-color: var(--st-primary-color, #B4532A); color: var(--st-primary-color, #B4532A); }
+.pc-bar button.on { background: rgba(180,83,42,.1); border-color: var(--st-primary-color, #B4532A);
+  color: var(--st-primary-color, #B4532A); }
+.pc-zoom { min-width: 52px; text-align: center; font-size: 14px; font-variant-numeric: tabular-nums; }
+.pc-hint { margin-left: auto; font-size: 13px; color: #6B6862; }
+.pc-view { overflow: auto; max-height: 72vh; border-radius: 10px; border: 1px solid var(--st-border-color, #E2DED5);
+  background: #EDEAE3; touch-action: none; }
+.pc-stage { position: relative; line-height: 0; }
+.pc-img { width: 100%; display: block; pointer-events: none; }
+.pc-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.pc-loupe { position: fixed; width: 150px; height: 150px; border-radius: 50%; border: 3px solid #fff;
+  box-shadow: 0 4px 18px rgba(0,0,0,.35); background-repeat: no-repeat; pointer-events: none;
+  display: none; z-index: 1000; }
+.pc-loupe::before, .pc-loupe::after { content: ""; position: absolute; background: rgba(255,0,0,.8); }
+.pc-loupe::before { left: 50%; top: 30%; bottom: 30%; width: 1px; }
+.pc-loupe::after { top: 50%; left: 30%; right: 30%; height: 1px; }
+"""
+
+JS = """
+const STEPS = [1, 1.25, 1.5, 2, 3, 4, 6];
+const MAG = 3;
+
+function build(parent) {
+  const root = document.createElement('div');
+  root.className = 'pc-root';
+  root.innerHTML = `
+    <div class="pc-bar">
+      <button data-a="out" title="Zoom out">&minus;</button>
+      <span class="pc-zoom">100%</span>
+      <button data-a="in" title="Zoom in">+</button>
+      <button data-a="fit" title="Fit to width">Fit</button>
+      <button data-a="mag" class="on" title="Magnifier next to the cursor">&#128269; Magnifier</button>
+      <span class="pc-hint"></span>
+    </div>
+    <div class="pc-view"><div class="pc-stage">
+      <img class="pc-img" draggable="false"/>
+      <svg class="pc-svg" preserveAspectRatio="none"></svg>
+    </div></div>
+    <div class="pc-loupe"></div>`;
+  parent.appendChild(root);
+  const q = s => root.querySelector(s);
+  const st = { z: 1, mag: true, down: null, view: q('.pc-view'), stage: q('.pc-stage'), img: q('.pc-img'),
+               svg: q('.pc-svg'), loupe: q('.pc-loupe'), zl: q('.pc-zoom') };
+  root._st = st;
+
+  const toPhoto = e => {
+    const r = st.img.getBoundingClientRect(), d = root._data;
+    return { x: (e.clientX - r.left) / r.width * d.w, y: (e.clientY - r.top) / r.height * d.h,
+             inside: e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom };
+  };
+
+  const setZoom = (z, cx, cy) => {
+    const v = st.view, old = st.z;
+    z = Math.min(6, Math.max(1, z));
+    const r = v.getBoundingClientRect();
+    cx = cx ?? r.left + v.clientWidth / 2; cy = cy ?? r.top + v.clientHeight / 2;
+    const fx = (v.scrollLeft + cx - r.left) / old, fy = (v.scrollTop + cy - r.top) / old;
+    st.z = z; st.stage.style.width = (z * 100) + '%';
+    v.scrollLeft = fx * z - (cx - r.left); v.scrollTop = fy * z - (cy - r.top);
+    st.zl.textContent = Math.round(z * 100) + '%';
+    draw(root);
+  };
+  root._setZoom = setZoom;
+
+  root.querySelector('.pc-bar').addEventListener('click', e => {
+    const a = e.target.closest('button')?.dataset.a; if (!a) return;
+    if (a === 'in') setZoom(STEPS.find(s => s > st.z + 0.01) ?? 6);
+    if (a === 'out') setZoom([...STEPS].reverse().find(s => s < st.z - 0.01) ?? 1);
+    if (a === 'fit') setZoom(1);
+    if (a === 'mag') { st.mag = !st.mag; e.target.closest('button').classList.toggle('on', st.mag); }
+  });
+
+  st.view.addEventListener('wheel', e => {
+    if (!e.ctrlKey && !e.metaKey) return;          // plain wheel scrolls, Ctrl+wheel zooms
+    e.preventDefault();
+    setZoom(st.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX, e.clientY);
+  }, { passive: false });
+
+  st.view.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    st.down = { cx: e.clientX, cy: e.clientY, sl: st.view.scrollLeft, stp: st.view.scrollTop, p: toPhoto(e), moved: false };
+    st.view.setPointerCapture(e.pointerId);
+  });
+  st.view.addEventListener('pointermove', e => {
+    const p = toPhoto(e);
+    loupe(root, e, p);
+    const d = st.down; if (!d) return;
+    const dx = e.clientX - d.cx, dy = e.clientY - d.cy;
+    if (Math.hypot(dx, dy) > 6) d.moved = true;
+    if (!d.moved) return;
+    if (root._data.tool === 'Draw') { st.box = [d.p, p]; draw(root); }
+    else { st.view.scrollLeft = d.sl - dx; st.view.scrollTop = d.stp - dy; }   // drag = pan
+  });
+  st.view.addEventListener('pointerup', e => {
+    const d = st.down; st.down = null; if (!d) return;
+    const p = toPhoto(e), api = root._api;
+    if (!d.moved) { if (d.p.inside) api.setTriggerValue('click', { x: d.p.x, y: d.p.y }); }
+    else if (root._data.tool === 'Draw') {
+      st.box = null; draw(root);
+      api.setTriggerValue('box', { x0: d.p.x, y0: d.p.y, x1: p.x, y1: p.y });
+    }
+  });
+  st.view.addEventListener('pointerleave', () => { st.loupe.style.display = 'none'; });
+  return root;
+}
+
+function loupe(root, e, p) {
+  const st = root._st, L = st.loupe;
+  if (!st.mag || !p.inside) { L.style.display = 'none'; return; }
+  const r = st.img.getBoundingClientRect();
+  L.style.display = 'block';
+  L.style.left = (e.clientX + 24) + 'px';
+  L.style.top = (e.clientY - 174) + 'px';
+  L.style.backgroundImage = `url(${st.img.src})`;
+  L.style.backgroundSize = `${r.width * MAG}px ${r.height * MAG}px`;
+  L.style.backgroundPosition = `${-((e.clientX - r.left) * MAG - 75)}px ${-((e.clientY - r.top) * MAG - 75)}px`;
+}
+
+function draw(root) {
+  const st = root._st, d = root._data; if (!d) return;
+  const unit = d.w / Math.max(st.img.getBoundingClientRect().width, 1);   // photo px per screen px
+  const dot = (p, c, r) => `<circle cx="${p[0]}" cy="${p[1]}" r="${r * unit}" fill="${c}" stroke="#000" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
+  let s = '';
+  if (d.pts.length > 1) {
+    const pts = d.pts.map(p => p.join(',')).join(' ');
+    s += `<polygon points="${pts}" fill="rgba(255,214,0,.18)" stroke="#FFD600" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+  }
+  d.pts.forEach(p => s += dot(p, '#FFD600', 4.5));
+  if (d.ref.length === 2) s += `<line x1="${d.ref[0][0]}" y1="${d.ref[0][1]}" x2="${d.ref[1][0]}" y2="${d.ref[1][1]}" stroke="#E61E1E" stroke-width="3" vector-effect="non-scaling-stroke"/>`;
+  d.ref.forEach(p => s += dot(p, '#E61E1E', 5.5));
+  if (st.box) {
+    const [a, b] = st.box;
+    s += `<rect x="${Math.min(a.x, b.x)}" y="${Math.min(a.y, b.y)}" width="${Math.abs(a.x - b.x)}" height="${Math.abs(a.y - b.y)}"
+           fill="rgba(255,214,0,.18)" stroke="#FFD600" stroke-width="2" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>`;
+  }
+  st.svg.innerHTML = s;
+}
+
+export default function (component) {
+  const { data, parentElement } = component;
+  const root = parentElement.querySelector('.pc-root') || build(parentElement);
+  root._api = component;
+  root._data = data;
+  const st = root._st;
+  if (st.img.getAttribute('src') !== data.src) st.img.setAttribute('src', data.src);
+  st.svg.setAttribute('viewBox', `0 0 ${data.w} ${data.h}`);
+  st.view.style.cursor = 'crosshair';
+  root.querySelector('.pc-hint').textContent = data.hint || '';
+  if (st.img.complete) draw(root); else st.img.onload = () => draw(root);
+}
+"""
+
+_component = None
+
+
+def _get():
+    global _component
+    if _component is None:
+        _component = st.components.v2.component("reno_canvas", css=CSS, js=JS)
+    return _component
+
+
+def to_data_url(arr, quality=88):
+    buf = io.BytesIO()
+    Image.fromarray(arr).save(buf, format="JPEG", quality=quality)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def photo_canvas(src, w, h, tool, pts, ref, hint, key="canvas"):
+    """Returns (click, box): click = {x, y} for a single click, box = {x0, y0, x1, y1} for a drag
+    with the Draw tool. Both are in photo pixels and are None when nothing happened this run."""
+    res = _get()(data={"src": src, "w": w, "h": h, "tool": tool, "hint": hint,
+                       "pts": [list(p) for p in pts], "ref": [list(p) for p in ref]},
+                 key=key, on_click_change=lambda: None, on_box_change=lambda: None)
+    return getattr(res, "click", None), getattr(res, "box", None)

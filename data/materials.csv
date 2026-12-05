@@ -1,0 +1,17 @@
+material,category,render,color,measure,unit,coverage_per_unit,coats,wastage_pct,material_rate,labour_rate,pattern_w,pattern_h,applies_to,durability,maintenance
+Exterior emulsion paint,Paint,paint,#E8DCC4,area,litre,50,2,5,380,18,,,Main wall|Door|Pillar|Parapet|Balcony|Gate|Roof edge,5-7 years,Repaint every 5-7 years; washable
+Weatherproof elastomeric paint,Paint,paint,#F1ECE2,area,litre,45,2,5,520,20,,,Main wall|Pillar|Parapet|Balcony|Roof edge,8-10 years,Bridges hairline cracks; good for heavy rain
+Texture finish,Texture,texture,#C9B79C,area,kg,12,1,8,95,35,,,Main wall|Pillar|Parapet|Balcony,8-10 years,Hides minor cracks; dust settles in grooves
+Exposed concrete finish,Texture,concrete,#A3A29D,area,kg,8,1,8,140,60,,,Main wall|Pillar|Parapet,15+ years,Seal every 3-4 years; shows water stains if unsealed
+Natural stone cladding,Cladding,stone,#9C8B78,area,sqft,1,1,12,140,65,,,Main wall|Pillar|Parapet|Gate,25+ years,Seal every 2-3 years; heavy - check wall strength
+Brick cladding tiles,Cladding,brick,#A0522D,area,sqft,1,1,10,110,55,0.75,0.25,Main wall|Pillar|Parapet|Balcony|Gate,25+ years,Very low; wash once a year
+Granite slab cladding,Cladding,slab,#8F8A85,area,sqft,1,1,12,220,90,2,2,Main wall|Pillar|Gate,30+ years,Almost none; heavy - needs clamps
+Exterior wall tiles (2x1 ft),Tiles,tiles,#B8B2A7,area,tile,2,1,10,90,45,2,1,Main wall|Pillar|Balcony|Parapet,15-20 years,Low maintenance; grout can stain
+Large porcelain tiles (4x2 ft),Tiles,tiles,#C9C4BB,area,tile,8,1,8,1100,60,4,2,Main wall|Pillar|Balcony,20+ years,Very low; fewer joints so less staining
+HPL wood-look panels (8x4 ft),Panels,panel,#8A5A3B,area,sheet,32,1,10,3200,80,,,Main wall|Door|Balcony|Parapet|Gate,15+ years,Wipe clean; UV-stable
+ACP panels (8x4 ft),Panels,acp,#5F6B73,area,sheet,32,1,10,2600,90,4,2,Main wall|Pillar|Balcony|Parapet|Gate,15-20 years,Wipe clean; can dent if hit
+WPC wood planks,Panels,planks,#7B4B2A,area,sqft,1,1,8,260,70,,0.5,Main wall|Door|Balcony|Parapet|Gate,15+ years,No polish needed; termite-proof
+Aluminium louvers,Panels,louvers,#3C3C3C,area,sqft,1,1,5,450,120,,0.4,Main wall|Balcony|Parapet|Gate,20+ years,Dust the slats; powder coat lasts long
+Toughened glass railing,Railing,glass_railing,#CFE3EA,length,rft,1,1,5,1800,250,,,Railing|Balcony,20+ years,Clean glass often; shows water marks
+SS 304 railing,Railing,metal_railing,#B8BCC0,length,rft,1,1,5,1500,200,,,Railing|Balcony|Gate,25+ years,Rust-free; wipe now and then
+MS metal railing,Railing,metal_railing,#2F2F2F,length,rft,1,1,5,900,150,,,Railing|Balcony|Gate,10-15 years,Repaint every 2-3 years to stop rust
