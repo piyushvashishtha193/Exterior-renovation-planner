@@ -35,12 +35,21 @@ h1 {font-size: 1.8rem !important; font-weight: 700 !important;}
 .muted {color: #6B6862; font-size: 0.88rem;}
 </style>""", unsafe_allow_html=True)
 
+def with_new_materials(cat):
+    """Add any catalogue materials missing from an older session or saved project,
+    keeping the rates the user already edited."""
+    base = estimate.load_catalog(ROOT / "data" / "materials.csv")
+    missing = base.index.difference(cat.index)
+    return pd.concat([cat, base.loc[missing]]) if len(missing) else cat
+
+
 ss = st.session_state
 for k, v in {"img": None, "regions": [], "pts": [], "ref": [], "ref_ft": 7.0, "last_click": None,
              "after": None, "after_sig": None, "designs": {}, "step": STEPS[0], "warn": [],
              "wrap": set(), "overrides": {},
              "catalog": estimate.load_catalog(ROOT / "data" / "materials.csv")}.items():
     ss.setdefault(k, v)
+ss.catalog = with_new_materials(ss.catalog)
 
 
 
@@ -456,8 +465,7 @@ def material_card(group, title, cat):
 def design():
     cat = ss.catalog
     if not surfaces:
-        st.info("Mark at least one part first.")
-        st.button("← Back to marking", on_click=go, args=(STEPS[0],))
+        nothing_marked()
         return
     names = label_counts(ss.regions)
 
@@ -512,7 +520,15 @@ def design():
 
 
 # --------------------------- 3. cost ---------------------------
+def nothing_marked():
+    st.info("Nothing is marked yet. Mark the walls, windows and other parts in step 1 first.")
+    st.button("← Back to marking", on_click=go, args=(STEPS[0],))
+
+
 def cost():
+    if not ss.regions:
+        nothing_marked()
+        return
     if not measured:
         st.warning("No scale reference marked, so the photo is assumed to be 40 ft wide. "
                    "Mark the door in step 1 for real numbers.", icon="📏")
@@ -598,6 +614,9 @@ def cost():
 
 # --------------------------- 4. report ---------------------------
 def report_step():
+    if not ss.regions:
+        nothing_marked()
+        return
     table, effective = measurements()
     est = estimate.build_estimate(ss.regions, exclusive_masks(ss.regions), label_counts(ss.regions),
                                   ss.catalog, fpp, effective)
