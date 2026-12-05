@@ -18,7 +18,7 @@ ROOT = Path(__file__).parent
 PHOTO_TYPES = ["jpg", "jpeg", "png", "webp"]
 DISPLAY_W = 760
 STEPS = ["1 · Mark parts", "2 · Design", "3 · Cost", "4 · Report"]
-SAMPLE_LABELS = {"brick-house": "Brick house (photo)", "indian-house": "Indian house (AI-generated)"}
+SAMPLE_LABELS = {"indian-house": "Indian house (AI-generated)", "modern-house": "Modern house (AI-generated)"}
 REF_PRESETS = {"Main door (7 ft)": 7.0, "Window (4 ft)": 4.0, "Floor to floor (10 ft)": 10.0, "Custom": None}
 
 st.set_page_config(page_title="Exterior Renovation Planner", page_icon="🏠", layout="wide")
