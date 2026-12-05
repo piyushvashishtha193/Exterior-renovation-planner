@@ -15,3 +15,5 @@ Aluminium louvers,Panels,louvers,#3C3C3C,area,sqft,1,1,5,450,120,,0.4,Main wall|
 Toughened glass railing,Railing,glass_railing,#CFE3EA,length,rft,1,1,5,1800,250,,,Railing|Balcony,20+ years,Clean glass often; shows water marks
 SS 304 railing,Railing,metal_railing,#B8BCC0,length,rft,1,1,5,1500,200,,,Railing|Balcony|Gate,25+ years,Rust-free; wipe now and then
 MS metal railing,Railing,metal_railing,#2F2F2F,length,rft,1,1,5,900,150,,,Railing|Balcony|Gate,10-15 years,Repaint every 2-3 years to stop rust
+uPVC windows (white),Windows,window,#F2F2EE,area,sqft,1,1,0,550,80,,,Window,20+ years,Wipe frames now and then; no painting needed
+Aluminium windows (powder coated),Windows,window,#3A3A3A,area,sqft,1,1,0,420,70,,,Window,20+ years,Powder coat lasts; check rubber seals every few years

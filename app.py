@@ -236,7 +236,7 @@ if ss.img is None:
 # =============================== workspace ===============================
 img = ss.img
 H, W = img.shape[:2]
-surfaces = [r for r in ss.regions if r["part"] != "Window"]   # windows stay as they are
+surfaces = list(ss.regions)
 fpp, measured = ft_per_px()
 refresh_preview()
 
@@ -455,7 +455,7 @@ def material_card(group, title, cat):
 def design():
     cat = ss.catalog
     if not surfaces:
-        st.info("Mark at least one wall, door, pillar, balcony or railing first. Windows are kept as they are.")
+        st.info("Mark at least one part first.")
         st.button("← Back to marking", on_click=go, args=(STEPS[0],))
         return
     names = label_counts(ss.regions)
