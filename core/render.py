@@ -144,6 +144,33 @@ def make_texture(kind, shape, color, ppf, seed=0, pw=None, ph=None):
     return tex.clip(0, 255), alpha
 
 
+def _windows(img, m, color, ppf):
+    """New windows: a frame in the chosen colour around each window, a mullion and transom,
+    and the old glass kept underneath a light sky reflection. Returns (picture, alpha)."""
+    base = hex_rgb(color)
+    out = img.astype(np.float32).copy()
+    alpha = np.zeros(m.shape, np.float32)
+    # grow the selection a little so the old frame's outer edge is covered too
+    m = cv2.dilate(m.astype(np.uint8), np.ones((7, 7), np.uint8))
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(m)
+    for i in range(1, n):
+        x0, y0, bw, bh, area = stats[i]
+        if area < 150:
+            continue
+        comp = lab == i
+        t = max(3, int(0.22 * ppf))
+        yy, xx = np.nonzero(comp)
+        fy = (yy - y0) / max(bh - 1, 1)
+        sky = np.array([212, 226, 236], np.float32) * (1 - fy[:, None]) + np.array([128, 156, 178], np.float32) * fy[:, None]
+        out[yy, xx] = out[yy, xx] * 0.5 + sky * 0.5
+        frame = ((xx - x0 < t) | (x0 + bw - 1 - xx < t) | (yy - y0 < t) | (y0 + bh - 1 - yy < t)
+                 | (np.abs(xx - (x0 + bw / 2)) < t * 0.35) | (np.abs(yy - (y0 + bh * 0.35)) < t * 0.35))
+        shade = (1.06 - 0.12 * fy[frame])[:, None]
+        out[yy[frame], xx[frame]] = base * shade
+        alpha[yy, xx] = 0.95
+    return out, alpha
+
+
 def apply_design(img, regions, masks, catalog, ppf):
     out = img.astype(np.float32)
     gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY).astype(np.float32)
@@ -166,6 +193,11 @@ def apply_design(img, regions, masks, catalog, ppf):
         row = catalog.loc[mat]
         pw = row.get("pattern_w") if row.get("pattern_w") == row.get("pattern_w") else None
         ph = row.get("pattern_h") if row.get("pattern_h") == row.get("pattern_h") else None
+        if row["render"] == "window":
+            res, a = _windows(img, m, color, ppf)
+            a = cv2.GaussianBlur(a, (3, 3), 0)[..., None]
+            out = out * (1 - a) + res * a
+            continue
         seed = sum(map(ord, mat + color))
         tex, a = make_texture(row["render"], img.shape, color, ppf, seed=seed, pw=pw, ph=ph)
 
