@@ -18,8 +18,8 @@ pytest
 
 1. **Upload** one or more photos. Blurry, dark or tiny photos are rejected with a reason; if there are several, the clearest one is used. Two sample houses are on the start page.
 2. **Mark parts**
-   - *Magic*: click inside a part and the area of similar colour around it is selected. More clicks add to the same part until you press *Done*; the next click then starts a new one (Main wall 2).
-   - *Draw*: drag a box, or click points around an odd shape and close it.
+   - *Draw* (default, most accurate): drag a box, or click points around an odd shape and close it. Marks add to the same part until you press *Done*; the next mark then starts a new one (Main wall 2).
+   - *Magic*: click inside a part and the area of similar colour around it is selected. Quick on a plain, evenly painted wall; on brick, shadows or parts of a similar colour it can pick too much, so Draw is better there.
    - *Erase*: drag a box over anything selected by mistake.
    - *Scale*: click both ends of something with a known size – main door (7 ft), window (4 ft), floor to floor (10 ft) or your own length.
    Windows, doors, gates and railings always stay on top of walls, so they are cut out of the wall whatever order they are marked in. Undo goes back step by step, Clear all starts over.
@@ -45,8 +45,8 @@ Rates in `data/materials.csv` are rough Indian market figures.
 - One photo gives one scale; walls further back or at an angle come out wrong.
 - Only the front is measured. Pillars can be counted on all 4 sides with a tick.
 - The reference size is assumed (a door that is really 6.5 ft instead of 7 ft gives about 7% error on lengths and 14% on areas).
-- Parts are marked with help (Magic) rather than detected fully automatically. I tried a SegFormer model for that, but on house photos it often took the whole house as one wall, so I left it out of this version.
-- Magic can spill into a touching part of a similar colour (for example a dark door into a dark roof edge). Erase or Draw fixes it.
+- Parts are marked by the user (mostly Draw, Magic where a surface is plain) rather than detected automatically. I tried a SegFormer model for that, but on house photos it often took the whole house as one wall, so I left it out of this version.
+- Magic often spills into a touching part of a similar colour (for example a dark door into a dark roof edge), which then needs Erase. Drawing the part is usually quicker.
 - No scaffolding, primer, repair or transport costs. Estimates are advisory.
 
 ## Code

@@ -263,7 +263,7 @@ st.write("")
 
 
 # --------------------------- 1. mark parts ---------------------------
-TOOLS = ["Magic", "Draw", "Erase", "Scale"]
+TOOLS = ["Draw", "Magic", "Erase", "Scale"]
 
 
 def snapshot():
@@ -407,7 +407,7 @@ def mark_parts():
         if ok:
             st.success(f"Scale set · 1 ft ≈ {1 / f:.0f} px on this photo", icon="📏")
         else:
-            st.info("No scale yet. Pick the **Scale** tool and click the top and bottom of the main door.", icon="📏")
+            st.info("No scale yet. Pick the **Scale** tool and click both ends of something with a known size, like the main door.", icon="📏")
 
 
 def mark_step():
