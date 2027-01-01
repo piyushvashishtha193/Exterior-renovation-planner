@@ -1,5 +1,6 @@
 """Before / after viewer. "Slider" shows both photos with a divider to drag; "Hold" shows the
-current photo and swaps in the new design while it is pressed. Ctrl+scroll or double-click zooms."""
+current photo and swaps in the new design while it is pressed. Ctrl+scroll, double-click or two
+fingers zoom."""
 import streamlit as st
 
 CSS = """
@@ -35,10 +36,11 @@ function build(parent) {
   parent.appendChild(el);
   const q = s => el.querySelector(s);
   const s = el._s = { f: .5, z: 1, x: 0, y: 0, a: q('.cmp-a'), b: q('.cmp-b'), stage: q('.cmp-stage'),
-                      line: q('.cmp-line'), l: q('.cmp-l'), r: q('.cmp-r'), down: null };
+                      line: q('.cmp-line'), l: q('.cmp-l'), r: q('.cmp-r'), down: null, fingers: new Map(), pinch: null };
   const draw = el._draw = () => {
     const w = el.clientWidth, h = el.clientHeight;
     s.x = Math.min(0, Math.max(w - w * s.z, s.x)); s.y = Math.min(0, Math.max(h - h * s.z, s.y));
+    el.style.touchAction = s.z > 1 ? 'none' : 'pan-y';                 // a finger scrolls the page until zoomed in
     s.stage.style.transform = `translate(${s.x}px,${s.y}px) scale(${s.z})`;
     if (s.mode === 'slider') {
       const cut = (s.f * w - s.x) / s.z / Math.max(w, 1) * 100;       // divider position on the photo, in %
@@ -58,21 +60,41 @@ function build(parent) {
     s.x = mx - (mx - s.x) * z / s.z; s.y = my - (my - s.y) * z / s.z; s.z = z; draw();
   };
   const at = e => { const r = el.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
+  const between = () => {                                              // distance and middle of two fingers
+    const [a, b] = [...s.fingers.values()], r = el.getBoundingClientRect();
+    return { d: Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1), x: (a.x + b.x) / 2 - r.left, y: (a.y + b.y) / 2 - r.top };
+  };
   el.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
     el.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'touch') s.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (s.fingers.size > 1) {
+      if (!s.pinch) {
+        const m = between(); s.pinch = { d: m.d, z: s.z, x: (m.x - s.x) / s.z, y: (m.y - s.y) / s.z };
+        if (s.down) s.f = s.down.f;                                    // the first finger had moved the divider
+      }
+      s.down = null; el.classList.remove('down'); draw(); return;
+    }
     const near = Math.abs(at(e) - s.f) * el.clientWidth < 28;
-    s.down = { x: e.clientX, y: e.clientY, pan: s.z > 1 && !(s.mode === 'slider' && near) };
+    s.down = { x: e.clientX, y: e.clientY, f: s.f, pan: s.z > 1 && !(s.mode === 'slider' && near) };
     if (s.mode === 'slider' && !s.down.pan) s.f = at(e);
     el.classList.add('down'); draw();
   });
   el.addEventListener('pointermove', e => {
+    if (s.fingers.has(e.pointerId)) s.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (s.pinch) {
+      if (s.fingers.size < 2) return;
+      const m = between(); s.z = Math.min(5, Math.max(1, s.pinch.z * m.d / s.pinch.d));
+      s.x = m.x - s.pinch.x * s.z; s.y = m.y - s.pinch.y * s.z; draw(); return;
+    }
     const d = s.down; if (!d) return;
     if (d.pan) { s.x += e.clientX - d.x; s.y += e.clientY - d.y; d.x = e.clientX; d.y = e.clientY; }
     else if (s.mode === 'slider') s.f = at(e);
     draw();
   });
-  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(n => el.addEventListener(n, () => {
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(n => el.addEventListener(n, e => {
+    s.fingers.delete(e.pointerId); if (!s.fingers.size) s.pinch = null;
+    if (n === 'pointercancel' && s.down) s.f = s.down.f;               // the finger was scrolling the page
     s.down = null; el.classList.remove('down'); draw(); }));
   el.addEventListener('wheel', e => {
     if (!e.ctrlKey && !e.metaKey) return;                              // plain wheel scrolls the page

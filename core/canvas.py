@@ -1,6 +1,7 @@
 """Photo viewer used for marking: zoom like a PDF viewer (- 100% +, Ctrl+scroll),
 drag to pan, a magnifier next to the cursor, and click / drag events sent back
-to Python in photo pixel coordinates.
+to Python in photo pixel coordinates. On a touch screen one finger marks and two
+fingers zoom and move the photo.
 
 While drawing a shape, a line follows the cursor and clicking the first point closes it.
 
@@ -59,7 +60,7 @@ function build(parent) {
     <div class="pc-loupe"></div>`;
   parent.appendChild(root);
   const q = s => root.querySelector(s);
-  const st = { z: 1, mag: true, down: null, view: q('.pc-view'), stage: q('.pc-stage'), img: q('.pc-img'),
+  const st = { z: 1, mag: true, down: null, fingers: new Map(), pinch: null, reach: 12, view: q('.pc-view'), stage: q('.pc-stage'), img: q('.pc-img'),
                svg: q('.pc-svg'), loupe: q('.pc-loupe'), zl: q('.pc-zoom') };
   root._st = st;
 
@@ -69,16 +70,22 @@ function build(parent) {
              inside: e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom };
   };
 
-  const setZoom = (z, cx, cy) => {
-    const v = st.view, old = st.z;
-    z = Math.min(6, Math.max(1, z));
-    const r = v.getBoundingClientRect();
-    cx = cx ?? r.left + v.clientWidth / 2; cy = cy ?? r.top + v.clientHeight / 2;
-    const fx = (v.scrollLeft + cx - r.left) / old, fy = (v.scrollTop + cy - r.top) / old;
-    st.z = z; st.stage.style.width = (z * 100) + '%';
-    v.scrollLeft = fx * z - (cx - r.left); v.scrollTop = fy * z - (cy - r.top);
+  // the spot of the photo under a screen position, and zooming so that a spot ends up under one
+  const spot = (cx, cy) => {
+    const v = st.view, r = v.getBoundingClientRect();
+    return { x: (v.scrollLeft + cx - r.left) / st.z, y: (v.scrollTop + cy - r.top) / st.z };
+  };
+  const place = (z, p, cx, cy) => {
+    const v = st.view, r = v.getBoundingClientRect();
+    st.z = z = Math.min(6, Math.max(1, z)); st.stage.style.width = (z * 100) + '%';
+    v.scrollLeft = p.x * z - (cx - r.left); v.scrollTop = p.y * z - (cy - r.top);
     st.zl.textContent = Math.round(z * 100) + '%';
     draw(root);
+  };
+  const setZoom = (z, cx, cy) => {
+    const v = st.view, r = v.getBoundingClientRect();
+    cx = cx ?? r.left + v.clientWidth / 2; cy = cy ?? r.top + v.clientHeight / 2;
+    place(z, spot(cx, cy), cx, cy);
   };
   root._setZoom = setZoom;
 
@@ -96,12 +103,37 @@ function build(parent) {
     setZoom(st.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX, e.clientY);
   }, { passive: false });
 
+  const between = () => {                          // distance and middle of the first two fingers
+    const [a, b] = [...st.fingers.values()];
+    return { d: Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  };
+  const lift = e => {                              // true if this finger was part of a two-finger move
+    st.fingers.delete(e.pointerId);
+    const two = !!st.pinch;
+    if (!st.fingers.size) st.pinch = null;         // the last finger to leave must not mark anything either
+    return two;
+  };
+
   st.view.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
+    st.reach = e.pointerType === 'touch' ? 22 : 12;
+    if (e.pointerType === 'touch') {
+      st.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (st.fingers.size > 1) {
+        if (!st.pinch) { const m = between(); st.pinch = { d: m.d, z: st.z, p: spot(m.x, m.y) }; }
+        st.down = st.box = st.cur = null; st.loupe.style.display = 'none'; draw(root);
+        return;
+      }
+    }
     st.down = { cx: e.clientX, cy: e.clientY, sl: st.view.scrollLeft, stp: st.view.scrollTop, p: toPhoto(e), moved: false };
     st.view.setPointerCapture(e.pointerId);
   });
   st.view.addEventListener('pointermove', e => {
+    if (st.fingers.has(e.pointerId)) st.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (st.pinch) {
+      if (st.fingers.size > 1) { const m = between(); place(st.pinch.z * m.d / st.pinch.d, st.pinch.p, m.x, m.y); }
+      return;
+    }
     const p = toPhoto(e);
     loupe(root, e, p);
     if (root._data.tool === 'Draw' && root._data.pts.length) { st.cur = p; draw(root); }
@@ -112,7 +144,9 @@ function build(parent) {
     if (root._data.tool === 'Draw' || root._data.tool === 'Erase') { st.box = [d.p, p]; draw(root); }
     else { st.view.scrollLeft = d.sl - dx; st.view.scrollTop = d.stp - dy; }   // drag = pan
   });
+  st.view.addEventListener('pointercancel', e => { lift(e); st.down = st.box = null; draw(root); });
   st.view.addEventListener('pointerup', e => {
+    if (lift(e)) return;
     const d = st.down; st.down = null; if (!d) return;
     const p = toPhoto(e), api = root._api;
     if (!d.moved) { if (d.p.inside) api.setTriggerValue('click', { x: d.p.x, y: d.p.y, close: nearStart(root, d.p) }); }
@@ -130,7 +164,7 @@ function nearStart(root, p) {
   const d = root._data, st = root._st;
   if (d.tool !== 'Draw' || d.pts.length < 3 || !p) return false;
   const unit = d.w / Math.max(st.img.getBoundingClientRect().width, 1);
-  return Math.hypot(p.x - d.pts[0][0], p.y - d.pts[0][1]) < 12 * unit;
+  return Math.hypot(p.x - d.pts[0][0], p.y - d.pts[0][1]) < st.reach * unit;
 }
 
 function loupe(root, e, p) {
@@ -138,8 +172,9 @@ function loupe(root, e, p) {
   if (!st.mag || !p.inside) { L.style.display = 'none'; return; }
   const r = st.img.getBoundingClientRect();
   L.style.display = 'block';
-  L.style.left = (e.clientX + 24) + 'px';
-  L.style.top = (e.clientY - 174) + 'px';
+  const size = L.offsetWidth, right = e.clientX + 24;                  // on the other side where there is no room
+  L.style.left = (right + size > innerWidth ? Math.max(0, e.clientX - 24 - size) : right) + 'px';
+  L.style.top = Math.max(0, e.clientY - 18 - size) + 'px';
   L.style.backgroundImage = `url(${st.img.src})`;
   L.style.backgroundSize = `${r.width * MAG}px ${r.height * MAG}px`;
   L.style.backgroundPosition = `${-((e.clientX - r.left) * MAG - 75)}px ${-((e.clientY - r.top) * MAG - 75)}px`;
@@ -182,7 +217,8 @@ export default function (component) {
   if (st.img.getAttribute('src') !== data.src) st.img.setAttribute('src', data.src);
   st.svg.setAttribute('viewBox', `0 0 ${data.w} ${data.h}`);
   st.view.style.cursor = 'crosshair';
-  root.querySelector('.pc-hint').textContent = data.hint || '';
+  const touch = matchMedia('(pointer: coarse)').matches, hint = data.hint || '';
+  root.querySelector('.pc-hint').textContent = touch ? hint.replace(', Ctrl+scroll to zoom', '') + '. Two fingers zoom' : hint;
   if (st.img.complete) draw(root); else st.img.onload = () => draw(root);
 }
 """
