@@ -8,6 +8,8 @@ looks like the same house.
 import cv2
 import numpy as np
 
+from core.regions import exclusive_masks
+
 
 def hex_rgb(h):
     h = h.lstrip("#")
@@ -171,7 +173,40 @@ def _windows(img, m, color, ppf):
     return out, alpha
 
 
+def _clear_old_railing(img, m, ppf):
+    """The photo with the old railing's bars taken out inside the mask. Bars are thin lines darker
+    or lighter than what is behind them; they are found with a morphological filter and filled in
+    from the background around them."""
+    ys, xs = np.nonzero(m)
+    pad = int(ppf)
+    y0, y1 = max(ys.min() - pad, 0), min(ys.max() + pad, img.shape[0])
+    x0, x1 = max(xs.min() - pad, 0), min(xs.max() + pad, img.shape[1])
+    part, inside = img[y0:y1, x0:x1], m[y0:y1, x0:x1]
+    gray = cv2.cvtColor(part, cv2.COLOR_RGB2GRAY)
+    # Bars cover less than half of any small area, so the local median is what is behind them:
+    # whichever way the photo differs from it the most tells whether the bars are dark or light.
+    diff = (gray.astype(np.int32) - cv2.medianBlur(gray, max(5, int(ppf) | 1))) * inside
+    dark = -diff[diff < 0].sum() >= diff[diff > 0].sum()
+    k = max(5, int(0.3 * ppf) | 1)             # wider than a bar
+    thin = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT if dark else cv2.MORPH_TOPHAT, np.ones((k, k), np.uint8)) * inside
+    bars = cv2.dilate((thin > 22).astype(np.uint8), np.ones((5, 5), np.uint8))
+    out = img.copy()
+    if 0 < bars.sum() < 0.85 * inside.sum():   # otherwise there is no background left to fill from
+        out[y0:y1, x0:x1] = cv2.inpaint(part, bars, 5, cv2.INPAINT_TELEA)
+    return out
+
+
 def apply_design(img, regions, masks, catalog, ppf):
+    # A new railing replaces the old one: take the old bars out of the photo, let the wall and
+    # windows behind run on underneath in their new materials, and draw the new railing last.
+    rails = [r for r in regions if r["part"] == "Railing" and masks[r["id"]].any()
+             and r.get("material") in catalog.index]
+    if rails:
+        img = _clear_old_railing(img, np.any([masks[r["id"]] for r in rails], axis=0), ppf)
+        ids = {r["id"] for r in rails}
+        masks = {**masks, **exclusive_masks([r for r in regions if r["id"] not in ids])}
+        regions = [r for r in regions if r["id"] not in ids] + rails
+
     out = img.astype(np.float32)
     gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY).astype(np.float32)
     sig = max(img.shape[:2]) / 120
@@ -219,9 +254,19 @@ def apply_design(img, regions, masks, catalog, ppf):
     return out.clip(0, 255).astype(np.uint8)
 
 
-def split_view(before, after, frac):
-    x = int(before.shape[1] * frac)
-    out = after.copy()
-    out[:, :x] = before[:, :x]
-    out[:, max(x - 2, 0):x + 2] = 255
-    return out
+def swatch(row, color=None, size=96, ppf=30):
+    """Small sample of a material for the pickers and the guide."""
+    color = color or row["color"]
+    if row["render"] == "window":
+        img = np.full((size, size, 3), 150, np.uint8)
+        m = np.zeros((size, size), bool)
+        m[8:-8, 8:-8] = True
+        tex, a = _windows(img, m, color, ppf)
+    else:
+        img = np.full((size, size, 3), (196, 206, 214), np.uint8)      # sky-ish, seen through railings
+        val = lambda k: row[k] if row[k] == row[k] else None           # NaN -> None
+        if "railing" in row["render"]:
+            ppf = 18                                                   # zoom out so posts and bars show
+        tex, a = make_texture(row["render"], img.shape, color, ppf, seed=1, pw=val("pattern_w"), ph=val("pattern_h"))
+    a = a[..., None]
+    return (img * (1 - a) + tex * a).clip(0, 255).astype(np.uint8)

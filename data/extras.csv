@@ -1,0 +1,7 @@
+extra,basis,rate,note
+Surface repair,area,12,"Crack filling and patching before the new finish, per sqft"
+Primer,paint_area,8,"One coat under paint and texture, per sqft"
+Scaffolding,area,15,"Needed above one floor, per sqft of work"
+Transport,fixed,5000,"Carriage and unloading, one amount for the whole job"
+Contingency,percent,10,"Set aside for surprises, % of everything above"
+GST,percent,18,"% of everything above; ask your contractor what applies"

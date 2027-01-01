@@ -1,0 +1,3 @@
+# Optional: better marking with SAM 2 (see README). Install after requirements.txt.
+torch
+transformers>=5.0

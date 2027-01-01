@@ -2,6 +2,8 @@
 drag to pan, a magnifier next to the cursor, and click / drag events sent back
 to Python in photo pixel coordinates.
 
+While drawing a shape, a line follows the cursor and clicking the first point closes it.
+
 Built on st.components.v2, so the JS runs directly on the page (no iframe).
 """
 import base64
@@ -13,15 +15,16 @@ from PIL import Image
 CSS = """
 .pc-root { font-family: inherit; user-select: none; -webkit-user-select: none; }
 .pc-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
-.pc-bar button { border: 1px solid var(--st-border-color, #E2DED5); background: #fff; border-radius: 8px;
-  height: 32px; min-width: 32px; padding: 0 10px; cursor: pointer; font-size: 14px; color: #1F2328; }
-.pc-bar button:hover { border-color: var(--st-primary-color, #B4532A); color: var(--st-primary-color, #B4532A); }
-.pc-bar button.on { background: rgba(180,83,42,.1); border-color: var(--st-primary-color, #B4532A);
-  color: var(--st-primary-color, #B4532A); }
+.pc-bar button { font-family: inherit; border: 1px solid var(--st-border-color, #D8DFE8); background: #fff; border-radius: 8px;
+  height: 36px; min-width: 36px; padding: 0 10px; cursor: pointer; font-size: 14px; color: #16202C; }
+.pc-bar button:hover { border-color: var(--st-primary-color, #1B4B9B); color: var(--st-primary-color, #1B4B9B); }
+.pc-bar button.on { background: rgba(27,75,155,.1); border-color: var(--st-primary-color, #1B4B9B);
+  color: var(--st-primary-color, #1B4B9B); }
 .pc-zoom { min-width: 52px; text-align: center; font-size: 14px; font-variant-numeric: tabular-nums; }
-.pc-hint { margin-left: auto; font-size: 13px; color: #6B6862; }
-.pc-view { overflow: auto; max-height: 72vh; border-radius: 10px; border: 1px solid var(--st-border-color, #E2DED5);
-  background: #EDEAE3; touch-action: none; }
+.pc-bar svg { width: 16px; height: 16px; vertical-align: -3px; }
+.pc-hint { margin-left: auto; font-size: 14px; color: #5A6776; }
+.pc-view { overflow: auto; max-height: 72vh; border-radius: 8px; border: 1px solid var(--st-border-color, #D8DFE8);
+  background: #E6EBF1; touch-action: none; }
 .pc-stage { position: relative; line-height: 0; }
 .pc-img { width: 100%; display: block; pointer-events: none; }
 .pc-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
@@ -46,7 +49,7 @@ function build(parent) {
       <span class="pc-zoom">100%</span>
       <button data-a="in" title="Zoom in">+</button>
       <button data-a="fit" title="Fit to width">Fit</button>
-      <button data-a="mag" class="on" title="Magnifier next to the cursor">&#128269; Magnifier</button>
+      <button data-a="mag" class="on" title="Magnifier next to the cursor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg> Magnifier</button>
       <span class="pc-hint"></span>
     </div>
     <div class="pc-view"><div class="pc-stage">
@@ -101,6 +104,7 @@ function build(parent) {
   st.view.addEventListener('pointermove', e => {
     const p = toPhoto(e);
     loupe(root, e, p);
+    if (root._data.tool === 'Draw' && root._data.pts.length) { st.cur = p; draw(root); }
     const d = st.down; if (!d) return;
     const dx = e.clientX - d.cx, dy = e.clientY - d.cy;
     if (Math.hypot(dx, dy) > 6) d.moved = true;
@@ -111,14 +115,22 @@ function build(parent) {
   st.view.addEventListener('pointerup', e => {
     const d = st.down; st.down = null; if (!d) return;
     const p = toPhoto(e), api = root._api;
-    if (!d.moved) { if (d.p.inside) api.setTriggerValue('click', { x: d.p.x, y: d.p.y }); }
+    if (!d.moved) { if (d.p.inside) api.setTriggerValue('click', { x: d.p.x, y: d.p.y, close: nearStart(root, d.p) }); }
     else if (root._data.tool === 'Draw' || root._data.tool === 'Erase') {
       st.box = null; draw(root);
       api.setTriggerValue('box', { x0: d.p.x, y0: d.p.y, x1: p.x, y1: p.y });
     }
   });
-  st.view.addEventListener('pointerleave', () => { st.loupe.style.display = 'none'; });
+  st.view.addEventListener('pointerleave', () => { st.loupe.style.display = 'none'; st.cur = null; draw(root); });
   return root;
+}
+
+// true when a shape has 3+ points and p is on top of its first one
+function nearStart(root, p) {
+  const d = root._data, st = root._st;
+  if (d.tool !== 'Draw' || d.pts.length < 3 || !p) return false;
+  const unit = d.w / Math.max(st.img.getBoundingClientRect().width, 1);
+  return Math.hypot(p.x - d.pts[0][0], p.y - d.pts[0][1]) < 12 * unit;
 }
 
 function loupe(root, e, p) {
@@ -142,7 +154,12 @@ function draw(root) {
     const pts = d.pts.map(p => p.join(',')).join(' ');
     s += `<polyline points="${pts}" fill="none" stroke="#FFD600" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
   }
-  d.pts.forEach(p => s += dot(p, '#FFD600', 4.5));
+  const closing = nearStart(root, st.cur);
+  if (d.pts.length && st.cur && !st.box) {
+    const a = d.pts[d.pts.length - 1], b = closing ? d.pts[0] : [st.cur.x, st.cur.y];
+    s += `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="#FFD600" stroke-width="2" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>`;
+  }
+  d.pts.forEach((p, i) => s += dot(p, '#FFD600', i === 0 && d.pts.length > 2 ? (closing ? 10 : 7) : 4.5));
   if (d.ref.length === 2) s += `<line x1="${d.ref[0][0]}" y1="${d.ref[0][1]}" x2="${d.ref[1][0]}" y2="${d.ref[1][1]}" stroke="#E61E1E" stroke-width="3" vector-effect="non-scaling-stroke"/>`;
   d.ref.forEach(p => s += dot(p, '#E61E1E', 5.5));
   if (st.box) {
@@ -168,15 +185,6 @@ export default function (component) {
 }
 """
 
-_component = None
-
-
-def _get():
-    global _component
-    if _component is None:
-        _component = st.components.v2.component("reno_canvas", css=CSS, js=JS)
-    return _component
-
 
 def to_data_url(arr, quality=88):
     buf = io.BytesIO()
@@ -185,9 +193,11 @@ def to_data_url(arr, quality=88):
 
 
 def photo_canvas(src, w, h, tool, pts, ref, hint, key="canvas"):
-    """Returns (click, box): click = {x, y} for a single click, box = {x0, y0, x1, y1} for a drag
-    with the Draw or Erase tool. Both are in photo pixels and are None when nothing happened this run."""
-    res = _get()(data={"src": src, "w": w, "h": h, "tool": tool, "hint": hint,
-                       "pts": [list(p) for p in pts], "ref": [list(p) for p in ref]},
-                 key=key, on_click_change=lambda: None, on_box_change=lambda: None)
+    """Returns (click, box): click = {x, y, close} for a single click (close = it landed on the first
+    point of the shape being drawn), box = {x0, y0, x1, y1} for a drag with the Draw or Erase tool.
+    Both are in photo pixels and are None when nothing happened this run."""
+    component = st.components.v2.component("reno_canvas", css=CSS, js=JS)
+    res = component(data={"src": src, "w": w, "h": h, "tool": tool, "hint": hint,
+                          "pts": [list(p) for p in pts], "ref": [list(p) for p in ref]},
+                    key=key, on_click_change=lambda: None, on_box_change=lambda: None)
     return getattr(res, "click", None), getattr(res, "box", None)

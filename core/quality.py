@@ -1,8 +1,19 @@
 import cv2
+import numpy as np
+from PIL import Image, ImageOps
 
 MIN_SIDE = 480       # px, shorter side
 BLUR_REJECT = 15     # laplacian variance below this = unusable
 BLUR_WARN = 60
+
+
+def read_photo(file):
+    """Uploaded file -> RGB array at working size, or None if it isn't a readable image.
+    Phones store photos sideways with a "rotate me" tag; exif_transpose turns them upright."""
+    try:
+        return resize_max(np.array(ImageOps.exif_transpose(Image.open(file)).convert("RGB")))
+    except Exception:       # Pillow raises many kinds of error on damaged files
+        return None
 
 
 def resize_max(img, max_side=1280):
@@ -32,7 +43,7 @@ def check_image(img):
         problems.append("Image is too blurry to detect edges.")
         tips.append("Hold the phone steady, tap to focus on the wall, and retake.")
     elif sharpness < BLUR_WARN:
-        problems.append("Image is slightly blurry - detection may be rough.")
+        problems.append("Image is slightly blurry - edges may be hard to mark.")
 
     if brightness < 45:
         problems.append("Photo is very dark.")

@@ -1,4 +1,6 @@
+import json
 import uuid
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -23,6 +25,24 @@ def polygon_mask(points, shape):
     m = np.zeros(shape[:2], np.uint8)
     cv2.fillPoly(m, [np.array(points, np.int32)], 1)
     return m.astype(bool)
+
+
+def load_example(path, shape):
+    """Ready-marked parts for a sample photo, from a JSON file of outlines (points in the photo's
+    original pixels). Returns (regions, ref, ref_ft) at the working size `shape`."""
+    ex = json.loads(Path(path).read_text(encoding="utf-8"))
+    s = shape[1] / ex["width"]
+    scaled = lambda pts: [(x * s, y * s) for x, y in pts]
+    regions = []
+    for p in ex["parts"]:
+        mask = np.zeros(shape[:2], bool)
+        for outline in p["outlines"]:
+            mask |= polygon_mask(scaled(outline), shape)
+        for hole in p.get("holes", []):
+            mask &= ~polygon_mask(scaled(hole), shape)
+        regions.append({**new_region(p["part"], mask, "example"),
+                        "material": p.get("material", "Keep original"), "color": p.get("color")})
+    return regions, scaled(ex["ref"]), ex["ref_ft"]
 
 
 # Which part wins where two overlap: doors and windows sit on top of walls, and railings and
@@ -121,3 +141,77 @@ def magic_select(img, point, tolerance=22):
         if not touches_edge and a < 0.03 * area:
             m[lab_ == i] = 255
     return m > 0
+
+
+# Parts with four straight sides, and parts that are at least solid without real holes.
+FOUR_SIDED = {"Window", "Door", "Gate", "Railing", "Pillar"}
+SOLID = FOUR_SIDED | {"Parapet", "Balcony", "Roof edge"}
+
+
+def _side(t, v):
+    """Line v = k * t + c through most of the points; a sill or railing sticking out doesn't bend it."""
+    half = len(t) // 2
+    k = np.median((v[half:half * 2] - v[:half]) / (t[half:half * 2] - t[:half]))
+    return k, np.median(v - k * t)
+
+
+def _four_sides(m):
+    """Mask -> the same shape with four straight sides (they may lean, as in a photo taken at an
+    angle). None if the shape isn't really four-sided."""
+    rows, cols = np.nonzero(m.any(axis=1))[0], np.nonzero(m.any(axis=0))[0]
+    if len(rows) < 12 or len(cols) < 12:
+        return None
+    rows, cols = (x[len(x) // 10: -(len(x) // 10) or None] for x in (rows, cols))      # corners are ragged
+    left, right = _side(rows, m[rows].argmax(1)), _side(rows, m.shape[1] - 1 - m[rows, ::-1].argmax(1))
+    top, bottom = _side(cols, m[:, cols].argmax(0)), _side(cols, m.shape[0] - 1 - m[::-1, cols].argmax(0))
+    corners = []
+    for (ky, cy), (kx, cx) in ((top, left), (top, right), (bottom, right), (bottom, left)):
+        y = (ky * cx + cy) / (1 - kx * ky)                         # where x = kx*y + cx meets y = ky*x + cy
+        corners.append((kx * y + cx, y))
+    out = cv2.fillConvexPoly(np.zeros(m.shape, np.uint8), np.round(corners).astype(np.int32), 1)
+    both, either = (out & m).sum(), (out | m).sum()
+    return out if both > 0.6 * either else None
+
+
+def snap_box(img, box, part):
+    """The object inside a loosely drawn box (x0, y0, x1, y1), following its real edges.
+
+    GrabCut learns the colours outside the box and takes away whatever inside looks like them.
+    Returns None when nothing clear stands out, so the caller can fall back to the plain box.
+    """
+    H, W = img.shape[:2]
+    x0, y0 = max(int(box[0]), 0), max(int(box[1]), 0)
+    x1, y1 = min(int(round(box[2])), W), min(int(round(box[3])), H)
+    w, h = x1 - x0, y1 - y0
+    if w < 8 or h < 8:
+        return None
+    mx, my = max(30, int(0.35 * w)), max(30, int(0.35 * h))        # some surroundings to learn from
+    a, b, c, d = max(x0 - mx, 0), max(y0 - my, 0), min(x1 + mx, W), min(y1 + my, H)
+    s = min(1, 360 / max(c - a, d - b))                            # small copy: fast, and ignores fine texture
+    small = cv2.resize(img[b:d, a:c], None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    grab = np.zeros(small.shape[:2], np.uint8)
+    rect = [int(v * s) for v in (x0 - a, y0 - b, w, h)]
+    cv2.setRNGSeed(1)                                              # same box, same answer
+    try:
+        cv2.grabCut(small, grab, rect, np.zeros((1, 65)), np.zeros((1, 65)), 3, cv2.GC_INIT_WITH_RECT)
+    except cv2.error:                                              # e.g. the box covers the whole photo
+        return None
+    m = np.isin(grab, (cv2.GC_FGD, cv2.GC_PR_FGD)).astype(np.uint8)
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(m)
+    if n < 2:
+        return None
+    biggest = stats[1:, cv2.CC_STAT_AREA].max()                    # drop crumbs
+    m = np.isin(lab, [i for i in range(1, n) if stats[i, cv2.CC_STAT_AREA] >= 0.15 * biggest]).astype(np.uint8)
+    shape = _four_sides(m) if part in FOUR_SIDED else None
+    if shape is None and part in SOLID:
+        outline = np.vstack(cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0])
+        shape = cv2.fillConvexPoly(np.zeros_like(m), cv2.convexHull(outline), 1)
+    m = m if shape is None else shape
+    out = np.zeros((H, W), bool)
+    out[b:d, a:c] = cv2.resize(m, (c - a, d - b), interpolation=cv2.INTER_NEAREST) > 0
+    inside = np.zeros((H, W), bool)
+    inside[y0:y1, x0:x1] = True
+    out &= inside
+    return out if out.sum() > 0.35 * w * h else None

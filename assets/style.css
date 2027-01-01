@@ -1,0 +1,93 @@
+/* Blueprint blue bands, white working area, survey yellow only on things you drag or measure with. */
+:root { --blue: #1B4B9B; --deep: #123672; --yellow: #FFC928; --ink: #16202C; --muted: #5A6776; --line: #D8DFE8; --wash: #EEF2F7; }
+
+#MainMenu, footer, [data-testid="stAppDeployButton"] { display: none; }
+[data-testid="stHeader"] { background: transparent; pointer-events: none; }
+.block-container { max-width: 1320px; padding: 0 2rem 4rem; }
+[data-testid="stElementContainer"]:has(> [data-testid="stMarkdown"] style) { display: none; }   /* this file's own slot */
+/* Streamlit pulls text blocks up by 1rem to cancel a paragraph's margin; these blocks have none */
+[data-testid="stMarkdownContainer"]:has(> :is(.muted, .part, .figures, .bars, .tablewrap, .swatch, .status, .lead, h1)) { margin-bottom: 0; }
+.muted { color: var(--muted); font-size: .95rem; line-height: 1.5; }
+h2 { font-size: 1.35rem !important; font-weight: 650 !important; padding: .4rem 0 .2rem !important; }
+h3 { font-size: 1.1rem !important; font-weight: 650 !important; padding: .2rem 0 !important; }
+
+/* full-width blue bands: landing hero and the workspace top bar */
+.st-key-hero, .st-key-topbar { background: var(--deep); box-shadow: 0 0 0 100vmax var(--deep); clip-path: inset(0 -100vmax); }
+.st-key-hero { padding: 3.2rem 0 3rem; margin-bottom: 1.6rem; }
+.st-key-hero h1 { color: #fff; font-size: clamp(2rem, 3.6vw, 3rem) !important; font-weight: 700 !important;
+  line-height: 1.08 !important; letter-spacing: -.015em; padding: 0 0 .7rem !important; text-wrap: balance; }
+.st-key-hero .lead { color: #D5E0F2; font-size: 1.12rem; line-height: 1.5; max-width: 34rem; margin: 0; }
+.st-key-hero .muted { color: #B9C9E4; }
+.st-key-hero [data-testid="stFileUploaderDropzone"] { background: #fff; border: 0; min-height: 112px; padding: 1.2rem 1.4rem;
+  align-items: center; align-content: center; margin-top: .9rem; }
+.st-key-hero [data-testid="stFileUploaderFile"], .st-key-hero [data-testid="stFileUploaderFileName"] { color: #fff; }
+.st-key-hero [data-testid="stRadio"] * { color: #fff; }
+.st-key-hero button[kind="primary"] { background: var(--yellow); border-color: var(--yellow); color: var(--ink); }
+.st-key-topbar { padding: .75rem 0; margin-bottom: .9rem; }
+.st-key-topbar h1 { color: #fff; font-size: 1.25rem !important; font-weight: 650 !important; padding: 0 !important; }
+.st-key-topbar .stDownloadButton button, .st-key-topbar [data-testid="stPopover"] button {
+  background: transparent; color: #fff; border-color: rgba(255,255,255,.45); }
+.st-key-topbar .stDownloadButton button:hover, .st-key-topbar [data-testid="stPopover"] button:hover {
+  background: rgba(255,255,255,.14); color: #fff; border-color: #fff; }
+
+.st-key-topbar [data-testid="stMarkdownContainer"], .st-key-partshead [data-testid="stMarkdownContainer"] { margin-bottom: 0; }
+.st-key-tool button, .st-key-size button { padding-left: .35rem !important; padding-right: .35rem !important; }   /* all four tools stay visible */
+
+/* one-line progress beside the steps */
+.status { display: flex; flex-wrap: wrap; gap: .3rem 1.4rem; justify-content: flex-end; align-items: baseline;
+  color: var(--muted); font-size: .98rem; min-height: 2.5rem; align-content: center; }
+.status b { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
+.status .todo { color: #8A4B00; }
+
+/* parts list and material cards */
+.st-key-partrows .stHorizontalBlock, .st-key-partrows [data-testid="stHorizontalBlock"], .st-key-partrows [data-testid="stLayoutWrapper"] > div {
+  flex-wrap: nowrap; }
+.part { display: flex; align-items: center; gap: .6rem; line-height: 1.3; }
+.part i { flex: none; width: 14px; height: 14px; border-radius: 4px; }
+.part span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.part em { font-style: normal; color: var(--blue); font-weight: 600; }
+.swatch { display: block; width: 42px; height: 42px; border-radius: 6px; border: 1px solid var(--line); object-fit: cover; }
+
+/* the photo stays in view while going through a long list of parts or materials */
+@media (min-width: 641px) {
+  [data-testid="stColumn"]:has(.st-key-preview, .st-key-photo) { position: sticky; top: .8rem; align-self: flex-start; }
+}
+
+/* money */
+.figures { display: flex; flex-wrap: wrap; gap: 1rem 3rem; align-items: flex-end; padding: 1.2rem 1.5rem; border-radius: 8px;
+  background: var(--wash); }
+.figures div { line-height: 1.2; }
+.figures small { display: block; font-size: .95rem; color: var(--muted); margin-bottom: .25rem; }
+.figures strong { font-size: 1.45rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.figures .main strong { font-size: 2.5rem; font-weight: 700; color: var(--blue); letter-spacing: -.015em; }
+.figures p { flex-basis: 100%; margin: 0; color: var(--ink); font-size: 1rem; line-height: 1.5; }
+
+.tablewrap { overflow-x: auto; }
+.tablewrap table { width: 100%; border-collapse: collapse; font-size: .98rem; }
+.tablewrap th { text-align: left; font-weight: 600; color: var(--muted); padding: .5rem .7rem; border-bottom: 2px solid var(--line); white-space: nowrap; }
+.tablewrap td { padding: .55rem .7rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.tablewrap th, .tablewrap td { border-left: 0 !important; border-right: 0 !important; }
+.tablewrap table, .tablewrap tr { border: 0 !important; }
+.tablewrap td:first-child { white-space: nowrap; }
+.tablewrap .r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tablewrap td img { width: 28px; height: 28px; border-radius: 5px; border: 1px solid var(--line); float: left; margin: 0 .6rem 0 0; }
+.tablewrap td:has(img) { line-height: 1.75; min-width: 12.5rem; }
+.tablewrap tr.sum td { font-weight: 700; border-bottom: 0; border-top: 2px solid var(--ink); }
+
+.bars { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: .55rem 1rem; align-items: center; }
+.bars div { display: flex; gap: 2px; height: 26px; }
+.bars i, .key i { background: var(--blue); } .bars i.l, .key i.l { background: var(--yellow); }
+.bars i:first-child { border-radius: 4px 0 0 4px; } .bars i:last-child { border-radius: 0 4px 4px 0; }
+.bars b { font-variant-numeric: tabular-nums; text-align: right; font-weight: 650; }
+.key { color: var(--muted); padding: .8rem 0 .4rem; }
+.key i { display: inline-block; width: 13px; height: 13px; border-radius: 3px; vertical-align: -1px; margin-right: .25rem; }
+.key i.l { margin-left: 1.1rem; }
+
+@media (max-width: 640px) {
+  .block-container { padding: 0 1rem 3rem; }
+  [data-testid="stColumn"]:has(.st-key-preview) { order: -1; }      /* see the house before the list of parts */
+  .st-key-step button { padding-left: .45rem !important; padding-right: .45rem !important; }
+  .st-key-hero { padding: 2.2rem 0; }
+  .status { justify-content: flex-start; }
+  .figures { padding: 1rem; gap: .9rem 1.8rem; } .figures .main strong { font-size: 2rem; }
+}
