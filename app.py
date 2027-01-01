@@ -9,7 +9,7 @@ import pandas as pd
 import streamlit as st
 from PIL import Image
 
-from core import detect, estimate, project, quality, render, report, smart
+from core import detect, estimate, facade, project, quality, render, report, smart
 from core.canvas import photo_canvas, to_data_url
 from core.compare import compare
 from core.estimate import KEEP, MONEY, inr
@@ -519,16 +519,40 @@ def detector_model():
     return detect.load()
 
 
+@st.cache_resource(show_spinner=False)
+def facade_model():
+    return facade.load()
+
+
 @st.cache_data(show_spinner=False)
 def detect_status():
     return detect.status()
 
 
+def finder():
+    """Which models "Find the parts for me" can use here, best first: all three, our own with SAM 2 for
+    the edges, or our own alone (the hosted demo). None if it can't run at all."""
+    if detect_status() == "ready":
+        return "all"
+    if facade.status() == "ready":
+        return "edges" if smart_status() == "ready" else "alone"
+    return None
+
+
+def look_for_parts():
+    ours = facade_model() if facade.status() == "ready" else None
+    if finder() != "alone":
+        found = ask_smart(lambda sam, seen, shape: detect.find(detector_model() if finder() == "all" else None, sam, seen,
+                                                               ss.img, ours), note="Reading the photo...")
+        if found is not None:
+            return found
+    return facade.find(ours, ss.img) if ours else []
+
+
 def find_parts():
     """Mark the whole house automatically. The result is a draft: every part can be corrected after."""
-    note = "Finding the parts. This takes about 15 seconds..."
-    with st.spinner(note, show_time=True):
-        found = ask_smart(lambda sam, seen, shape: detect.find(detector_model(), sam, seen, ss.img), note="Reading the photo...")
+    with st.spinner("Finding the parts...", show_time=True):
+        found = look_for_parts()
     if not found:
         ss.find_note = "No parts were found in this photo. Mark them with Draw instead."
         return
@@ -742,12 +766,13 @@ def mark_parts():
     canvas, side = st.columns([2.5, 1], gap="large")
 
     with side:
-        if detect_status() == "ready" and not ss.regions:
+        if finder() and not ss.regions:
             # done here and not in a callback, so the progress shows under the button and not above the page
             if st.button("Find the parts for me", type="primary", icon=":material/auto_awesome:", width="stretch"):
                 find_parts()
                 st.rerun()
-            muted("Takes about 15 seconds. Or mark them yourself:")
+            muted({"all": "Takes about 15 seconds. ", "edges": "Takes about 10 seconds. ",
+                   "alone": "Takes a few seconds and gives a rough first draft. "}[finder()] + "Or mark them yourself:")
         if ss.get("find_note"):
             (st.success if ss.regions else st.warning)(ss.find_note)
             if st.button("OK", key="find_ok"):
@@ -760,14 +785,14 @@ def mark_parts():
             part = tool_panel(tool, names)
         if "missing" in (smart_status(), detect_status()) and tool in ("Draw", "Magic"):
             with st.container(border=True):
-                muted("<b>Marking can be easier.</b> Two free AI models can find the parts for you and follow their edges. "
-                      "They are downloaded once from Hugging Face and run on this computer.")
+                muted("<b>Marking can be more exact.</b> Two free AI models follow the edges of each part, and recognise "
+                      "gates, railings and roofs. They are downloaded once from Hugging Face and run on this computer.")
                 if smart_status() == "missing":
                     if st.button(f"Exact edges ({smart.SIZE_MB} MB)", icon=":material/download:"):
                         get_smart()
                         st.rerun()
                 more = detect.SIZE_MB + (smart.SIZE_MB if smart_status() == "missing" else 0)
-                if st.button(f"Find parts automatically ({more} MB)", icon=":material/download:"):
+                if st.button(f"Edges, gates, railings and roofs ({more} MB)", icon=":material/download:"):
                     get_smart(everything=True)
                     st.rerun()
                 if ss.get("smart_error"):
@@ -981,7 +1006,7 @@ def design():
                 b.image(ss.after_url, caption="New design", width="stretch")
             else:
                 compare(ss.img_url, ss.after_url, "hold" if view == "Hold to compare" else "slider")
-                muted("Ctrl+scroll or double-click to zoom.")
+                muted("Zoom with Ctrl+scroll, a double-click or two fingers.")
         st.button("See the cost", type="primary", icon=":material/arrow_forward:", on_click=go, args=(STEPS[2],),
                   disabled=ss.after is None)
     saved_designs()

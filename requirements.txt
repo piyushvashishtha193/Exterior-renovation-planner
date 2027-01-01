@@ -4,3 +4,4 @@ numpy
 pandas
 pillow
 fpdf2
+onnxruntime

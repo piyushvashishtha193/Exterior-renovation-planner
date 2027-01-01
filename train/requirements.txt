@@ -1,0 +1,8 @@
+# For training only; the app needs none of these. Install torch and torchvision from pytorch.org for your graphics card.
+torch>=2.9
+torchvision
+opencv-python-headless
+numpy
+pillow
+onnx
+onnxruntime

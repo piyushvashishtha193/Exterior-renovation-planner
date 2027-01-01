@@ -1,9 +1,13 @@
 """Finds the parts of a house without any clicks.
 
-Two models share the work. CLIPSeg takes a photo and a phrase ("a balcony railing") and says roughly
-where it is, but its outlines are blurry. SAM 2 draws exact outlines but has no idea what anything is
-called. So CLIPSeg points and SAM 2 outlines: first windows, doors, railings, gates and the roof, then
-whatever is left of the house is wall, split by colour so a feature panel becomes a part of its own.
+Three models share the work. Our own (facade.py) knows house fronts and finds windows, doors and where
+the house ends. CLIPSeg takes a photo and a phrase ("a balcony railing") and finds what ours never
+learned: gates, railings, tiled roofs. Both are vague about edges. SAM 2 draws exact outlines but has
+no idea what anything is called. So the first two point and SAM 2 outlines; whatever is left of the
+house is wall, split by colour so a feature panel becomes a part of its own.
+
+On 100 real street photos this finds 81% of the labelled windows, CLIPSeg with SAM 2 found 53%
+(docs/EVALUATION.md). CLIPSeg may be missing: then gates are recognised by their shape only.
 
 The result is a first draft to review. Pillars, parapets and balcony slabs are not recognised; they
 come out as wall and are marked by hand.
@@ -11,7 +15,7 @@ come out as wall and are marked by hand.
 import cv2
 import numpy as np
 
-from core import smart
+from core import facade, smart
 
 MODEL = "CIDAS/clipseg-rd64-refined"
 REVISION = "999e0328d9e10b484360c477313983f9afdd7050"
@@ -23,6 +27,7 @@ PHRASES = {"Window": ["a window"], "Door": ["a door of a house"], "Gate": ["a me
 SEEN = {"Window": 0.45, "Door": 0.5, "Gate": 0.6, "Railing": 0.6, "Roof edge": 0.6}     # weakest peak worth following up
 LOOK = 352                       # the model sees small squares, so the photo is also read in overlapping pieces
 PIECE = 0.72                     # their size, as a share of the photo's shorter side
+AT_ONCE = 32                     # points given to SAM 2 together; all 200 at once took more than 4 GB
 MIN_PART = 0.0015                # smaller finds are noise
 SAME_COLOUR = 14                 # walls closer than this in LAB colour are one part
 LAB = np.array([0.3, 1, 1], np.float32)        # brightness counts less: a shaded wall is still the same wall
@@ -44,9 +49,9 @@ def load():
     """(model, encoded phrases). The phrases never change, so they are read once."""
     import torch
     from transformers import AutoTokenizer, CLIPSegForImageSegmentation
-    model = CLIPSegForImageSegmentation.from_pretrained(MODEL, revision=REVISION, local_files_only=True).eval()
+    model = CLIPSegForImageSegmentation.from_pretrained(MODEL, revision=REVISION, local_files_only=True).eval().to(smart.device())
     words = AutoTokenizer.from_pretrained(MODEL, revision=REVISION, local_files_only=True)(
-        [p for ps in PHRASES.values() for p in ps], padding=True, return_tensors="pt")
+        [p for ps in PHRASES.values() for p in ps], padding=True, return_tensors="pt").to(smart.device())
     with torch.inference_mode():
         found = model.clip.get_text_features(**words)
     return model, found if torch.is_tensor(found) else found.pooler_output
@@ -57,10 +62,10 @@ def _look(model, phrases, img):
     import torch
     x = (cv2.resize(img, (LOOK, LOOK), interpolation=cv2.INTER_AREA).astype(np.float32) / 255 - MEAN) / STD
     with torch.inference_mode():
-        seen = model.clip.vision_model(pixel_values=torch.from_numpy(x).permute(2, 0, 1)[None],
+        seen = model.clip.vision_model(pixel_values=torch.from_numpy(x).permute(2, 0, 1)[None].to(model.device),
                                        output_hidden_states=True, interpolate_pos_encoding=True).hidden_states
         layers = [seen[i + 1].expand(len(phrases), -1, -1) for i in model.extract_layers]
-        return model.decoder(layers, phrases).logits.numpy()
+        return model.decoder(layers, phrases).logits.cpu().numpy()
 
 
 def where(detector, img):
@@ -120,8 +125,9 @@ def _objects(sam, seen, shape, maps):
     return keep
 
 
-def _walls(sam, seen, img, house, taken):
-    """What is left of the house, as one mask per wall colour, biggest first."""
+def _walls(sam, seen, img, house, taken, reach=SAME_COLOUR):
+    """What is left of the house, as one mask per wall colour, biggest first. Spots no outline was
+    found for join the wall of their colour if it is within reach."""
     import torch
     H, W = img.shape[:2]
     free = (house > 0.5) & ~cv2.dilate(taken.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
@@ -130,11 +136,16 @@ def _walls(sam, seen, img, house, taken):
     points = [(x, y) for y in range(step // 2, H, step) for x in range(step // 2, W, step) if deep[y, x] > step * 0.2]
     if not points:
         return []
-    p = torch.from_numpy((np.array(points, np.float32) * smart._scale(img.shape))[None, :, None])
+    p = torch.from_numpy((np.array(points, np.float32) * smart._scale(img.shape))[None, :, None]).to(sam.device)
+    scores, logits = [], []
     with torch.inference_mode():
-        out = sam(image_embeddings=seen, input_points=p, input_labels=torch.ones(p.shape[:3], dtype=torch.long),
-                  multimask_output=True)
-    scores, small = out.iou_scores[0].numpy(), out.pred_masks[0].numpy() > 0            # 256 x 256, enough to choose
+        for some in p.split(AT_ONCE, dim=1):
+            out = sam(image_embeddings=seen, input_points=some, multimask_output=True,
+                      input_labels=torch.ones(some.shape[:3], dtype=torch.long, device=p.device))
+            scores.append(out.iou_scores[0].cpu().numpy())
+            logits.append(out.pred_masks[0].float().cpu().numpy())
+    scores, logits = np.concatenate(scores), np.concatenate(logits)
+    small = logits > 0            # 256 x 256, enough to choose
     size = small.shape[-2:][::-1]
     h, t = cv2.resize(house, size), cv2.resize(taken.astype(np.float32), size) > 0.5
     choice = []
@@ -146,7 +157,7 @@ def _walls(sam, seen, img, house, taken):
     lab = cv2.cvtColor(cv2.GaussianBlur(img, (0, 0), 3), cv2.COLOR_RGB2LAB).astype(np.float32)
     left, groups = free.copy(), []
     for _, i, k in sorted(choice, reverse=True):
-        m = cv2.resize(out.pred_masks[0, i, k].numpy(), (W, H)) > 0
+        m = cv2.resize(logits[i, k], (W, H)) > 0
         m &= left
         if m.sum() < MIN_PART * H * W:
             continue
@@ -162,7 +173,7 @@ def _walls(sam, seen, img, house, taken):
         return []
     # strips the points missed join the wall of their colour; then ragged edges are smoothed
     far = np.stack([np.linalg.norm((lab - g[1]) * LAB, axis=2) for g in groups])
-    near, close = far.argmin(0), far.min(0) < SAME_COLOUR
+    near, close = far.argmin(0), far.min(0) < reach
     k = max(3, W // 180) | 1
     walls = []
     for i, (m, _) in enumerate(groups):
@@ -173,14 +184,50 @@ def _walls(sam, seen, img, house, taken):
     return sorted(walls, key=lambda w: -w.sum())[:4]
 
 
-def find(detector, sam, seen, img):
-    """[(part, mask)], walls first, ready to become regions. Empty if the photo shows no house."""
-    maps = where(detector, img)
-    if maps["house"].max() < 0.5:
+def _together(clip, window, door):
+    """Windows and doors from our model and CLIPSeg. Ours finds more of them, so it decides, and where
+    CLIPSeg agrees it counts for more. Two exceptions where CLIPSeg knows better: gates, which ours has
+    never seen and takes for windows, and several openings side by side that ours ran into one."""
+    gate = np.clip((clip["Gate"] - np.maximum(clip["Window"], clip["Door"])) / 0.3, 0, 1)
+    out = {part: p * (0.55 + 0.45 * np.clip(clip[part] / 0.6, 0, 1)) * (1 - gate) for part, p in (("Window", window), ("Door", door))}
+    least = MIN_PART * window.size
+    apart = [p for part in ("Window", "Door") for p, _ in _pieces((clip[part] > 0.5) & (clip[part] == np.maximum(clip["Window"], clip["Door"])), least)]
+    for whole, _ in _pieces(np.maximum(window, door) > 0.5, 2 * least):
+        inside = [p for p in apart if (p & whole).sum() > 0.6 * p.sum()]
+        if len(inside) > 1 and sum(p.sum() for p in inside) < 0.8 * whole.sum():
+            for part in out:
+                out[part] = np.where(whole, clip[part], out[part])
+    return out
+
+
+def _by_shape(part, m, house):
+    """Our model has never seen a gate or garage: a wide opening down at the ground is one."""
+    x, y, w, h = cv2.boundingRect(m.astype(np.uint8))
+    bottom = np.nonzero((house > 0.5).any(axis=1))[0].max()
+    low = y + h > bottom - 0.12 * m.shape[0]
+    return "Gate" if part in ("Window", "Door") and low and w > 1.15 * h and m.mean() > 0.03 else part
+
+
+def find(detector, sam, seen, img, ours=None):
+    """[(part, mask)], walls first, ready to become regions. Empty if the photo shows no house.
+    detector: from load(), or None without CLIPSeg. ours: from facade.load(), or None."""
+    nothing = np.zeros(img.shape[:2], np.float32)
+    maps = where(detector, img) if detector else {p: nothing for p in PHRASES}
+    if ours:
+        p = facade.where(ours, img)
+        maps["house"] = 1 - p[facade.BACKGROUND]
+        if detector:
+            maps.update(_together(maps, p[facade.WINDOW], p[facade.DOOR]))
+        else:
+            maps.update({"Window": p[facade.WINDOW], "Door": p[facade.DOOR], "Railing": p[facade.BALCONY]})
+    if (maps["house"] > 0.5).mean() < 0.02:
         return []
     things = _objects(sam, seen, img.shape, maps)
+    if ours:
+        things = [(_by_shape(part, m, maps["house"]) if not detector or maps["Gate"][m].mean() > 0.3 else part, m, sure)
+                  for part, m, sure in things]
     taken = np.any([m for _, m, _ in things], axis=0) if things else np.zeros(img.shape[:2], bool)
-    walls = _walls(sam, seen, img, maps["house"], taken)
+    walls = _walls(sam, seen, img, maps["house"], taken, 4 * SAME_COLOUR if ours else SAME_COLOUR)
     order = list(PHRASES)
     return [("Main wall", w) for w in walls] + [(p, m) for p, m, _ in sorted(
         things, key=lambda t: (order.index(t[0]), np.nonzero(t[1].any(axis=0))[0][0]))]          # left to right

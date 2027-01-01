@@ -160,8 +160,10 @@ def models(monkeypatch):
         monkeypatch.setattr(smart, "status", lambda *a: edges)
         monkeypatch.setattr(detect, "status", lambda: parts)
         st.cache_data.clear()
+        st.cache_resource.clear()                          # or a model faked by another test stays
     yield set_to
     st.cache_data.clear()
+    st.cache_resource.clear()
 
 
 @pytest.mark.parametrize("edges, parts, offers", [
@@ -169,7 +171,7 @@ def models(monkeypatch):
 def test_models_are_only_offered_when_they_can_be_downloaded(models, edges, parts, offers):
     models(edges, parts)
     at = start()
-    assert sum(b.label.startswith(("Exact edges", "Find parts automatically")) for b in at.button) == offers
+    assert sum(b.label.startswith(("Exact edges", "Edges, gates")) for b in at.button) == offers
     at.session_state["tool"] = "Magic"
     at.run()
     assert not at.exception
@@ -236,3 +238,43 @@ def test_corners_change_the_sizes_and_survive_every_step():
     assert at.session_state["angled"] and area() > 1.2 * flat
     at.toggle(key="angled").set_value(False).run()
     assert at.session_state["corners"] == [] and area() == flat
+
+
+@pytest.mark.parametrize("edges, parts, ours, how", [
+    ("ready", "ready", "ready", "all"), ("ready", "missing", "ready", "edges"), ("off", "off", "ready", "alone"),
+    ("off", "off", "off", None)])
+def test_finding_parts_uses_what_is_installed(models, monkeypatch, edges, parts, ours, how):
+    from core import detect, facade, smart
+    used = []
+    monkeypatch.setattr(facade, "status", lambda: ours)
+    monkeypatch.setattr(facade, "load", lambda: "our model")
+    monkeypatch.setattr(smart, "load", lambda: "sam")
+    monkeypatch.setattr(smart, "read", lambda model, img: "seen")
+    monkeypatch.setattr(detect, "load", lambda: "clipseg")
+    monkeypatch.setattr(detect, "find", lambda d, *a: used.append("all" if d else "edges") or [("Door", rect(300, 300, 360, 500))])
+    monkeypatch.setattr(facade, "find", lambda *a: used.append("alone") or [("Door", rect(300, 300, 360, 500))])
+    models(edges, parts)
+    at = start()
+    at.session_state["regions"] = []
+    at.run()
+    offered = [b for b in at.button if b.label == "Find the parts for me"]
+    assert bool(offered) is (how is not None)
+    if offered:
+        offered[0].click().run()
+        assert not at.exception and used == [how]
+        assert [r["part"] for r in at.session_state["regions"]] == ["Door"]
+
+
+def test_big_models_failing_falls_back_to_the_small_one(models, monkeypatch):
+    from core import detect, facade, smart
+    models("ready", "ready")
+    monkeypatch.setattr(smart, "load", lambda: "sam")
+    monkeypatch.setattr(smart, "read", lambda model, img: (_ for _ in ()).throw(MemoryError("no room")))
+    monkeypatch.setattr(facade, "status", lambda: "ready")
+    monkeypatch.setattr(facade, "load", lambda: "our model")
+    monkeypatch.setattr(facade, "find", lambda *a: [("Window", rect(300, 300, 360, 500))])
+    at = start()
+    at.session_state["regions"] = []
+    at.run()
+    button(at, "Find the parts for me").click().run()
+    assert not at.exception and [r["part"] for r in at.session_state["regions"]] == ["Window"]

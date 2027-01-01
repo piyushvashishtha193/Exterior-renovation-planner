@@ -34,11 +34,16 @@ def download(model=MODEL, revision=REVISION, files=FILES):
     snapshot_download(model, revision=revision, allow_patterns=files, token=False)
 
 
+def device():
+    import torch
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
 def load():
     from transformers import Sam2Model
     from transformers.utils import logging
     logging.set_verbosity_error()          # it warns that this is the video checkpoint; the image part is the same
-    return Sam2Model.from_pretrained(MODEL, revision=REVISION, local_files_only=True).eval()
+    return Sam2Model.from_pretrained(MODEL, revision=REVISION, local_files_only=True).eval().to(device())
 
 
 def read(model, img):
@@ -46,16 +51,17 @@ def read(model, img):
     import torch
     x = (cv2.resize(img, (SIDE, SIDE), interpolation=cv2.INTER_AREA).astype(np.float32) / 255 - MEAN) / STD
     with torch.inference_mode():
-        return model.get_image_embeddings(torch.from_numpy(x).permute(2, 0, 1)[None])
+        return model.get_image_embeddings(torch.from_numpy(x).permute(2, 0, 1)[None].to(model.device))
 
 
 def _ask(model, seen, shape, **prompt):
     import torch
     with torch.inference_mode():
+        prompt = {k: v.to(model.device) if torch.is_tensor(v) else v for k, v in prompt.items()}
         out = model(image_embeddings=seen, **prompt)
         masks = torch.nn.functional.interpolate(out.pred_masks[0].float(), size=shape[:2], mode="bilinear",
-                                                align_corners=False)[0]
-    return masks.numpy() > 0, out.iou_scores[0, 0].numpy()
+                                                align_corners=False)[0].cpu()
+    return masks.numpy() > 0, out.iou_scores[0, 0].cpu().numpy()
 
 
 def _tidy(m, part):
