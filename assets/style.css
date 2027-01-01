@@ -3,6 +3,9 @@
 
 #MainMenu, footer, [data-testid="stAppDeployButton"] { display: none; }
 [data-testid="stHeader"] { background: transparent; pointer-events: none; }
+/* on Streamlit Cloud, Fork and GitHub sit in the top right corner: keep them clickable and out of our buttons' way */
+[data-testid="stToolbarActions"] { pointer-events: auto; background: rgba(255,255,255,.94); border-radius: 6px; }
+.stApp:has([data-testid="stToolbarActions"]) .st-key-topbar { padding-right: max(0px, 112px - (100vw - 100%) / 2); }
 .block-container { max-width: 1320px; padding: 0 2rem 4rem; }
 [data-testid="stElementContainer"]:has(> [data-testid="stMarkdown"] style) { display: none; }   /* this file's own slot */
 /* Streamlit pulls text blocks up by 1rem to cancel a paragraph's margin; these blocks have none */
@@ -88,6 +91,7 @@ h3 { font-size: 1.1rem !important; font-weight: 650 !important; padding: .2rem 0
   [data-testid="stColumn"]:has(.st-key-preview) { order: -1; }      /* see the house before the list of parts */
   .st-key-step button { padding-left: .45rem !important; padding-right: .45rem !important; }
   .st-key-hero { padding: 2.2rem 0; }
+  .stApp:has([data-testid="stToolbarActions"]) .st-key-topbar { padding: 3.2rem 0 .75rem; }
   .status { justify-content: flex-start; }
   .figures { padding: 1rem; gap: .9rem 1.8rem; } .figures .main strong { font-size: 2rem; }
 }

@@ -113,7 +113,7 @@ def scale_problem(regions, ft_per_px):
 
 
 def measure_table(regions, masks, names, ft_per_px, wrap=None, overrides=None):
-    """Area of every marked surface (5.5), whether or not a material is picked yet.
+    """Area of every marked surface, whether or not a material is picked yet.
 
     wrap: region ids of pillars to count on all 4 sides (a square pillar shows one face in a
     photo, so the total is 4x the visible face). overrides: region id -> the user's own
