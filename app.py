@@ -500,13 +500,13 @@ def smart_status():
     return smart.status()
 
 
-def ask_smart(how, *what):
+def ask_smart(how, *what, note="Reading the photo, only needed once..."):
     """smart.from_box or smart.from_click on the current photo; None if SAM 2 can't be used here."""
     if smart_status() != "ready":
         return None
     try:
         if ss.get("seen") is None:
-            with st.spinner("Reading the photo, only needed once..."):
+            with st.spinner(note):
                 ss.seen = smart.read(smart_model(), ss.img)
         return how(smart_model(), ss.seen, ss.img.shape, *what)
     except Exception:                    # out of memory, damaged download...: marking must still work
@@ -524,11 +524,11 @@ def detect_status():
     return detect.status()
 
 
-def on_find_parts():
+def find_parts():
     """Mark the whole house automatically. The result is a draft: every part can be corrected after."""
-    found = None
-    with st.spinner("Finding the walls, windows, doors and railings. This takes about 15 seconds..."):
-        found = ask_smart(lambda sam, seen, shape: detect.find(detector_model(), sam, seen, ss.img))
+    note = "Finding the parts. This takes about 15 seconds..."
+    with st.spinner(note, show_time=True):
+        found = ask_smart(lambda sam, seen, shape: detect.find(detector_model(), sam, seen, ss.img), note="Reading the photo...")
     if not found:
         ss.find_note = "No parts were found in this photo. Mark them with Draw instead."
         return
@@ -541,7 +541,6 @@ def on_find_parts():
     if door:
         ss.ref, ss.ref_kind, ss.ref_ft = list(door), "Main door (7 ft)", 7.0
         ss.find_note += " The scale is set from the door, taken as 7 ft."
-    ss.whole_page = True
 
 
 def on_part_type(rid):
@@ -559,9 +558,9 @@ def on_part_type(rid):
     ss.whole_page = True
 
 
-def on_get_smart(everything=False):
+def get_smart(everything=False):
     try:
-        with st.spinner("Downloading..."):
+        with st.spinner("Downloading...", show_time=True):
             detect.download() if everything else smart.download()
     except Exception:
         ss.smart_error = "The download didn't work. Check the internet connection and try again."
@@ -744,8 +743,10 @@ def mark_parts():
 
     with side:
         if detect_status() == "ready" and not ss.regions:
-            st.button("Find the parts for me", type="primary", icon=":material/auto_awesome:", width="stretch",
-                      on_click=on_find_parts)
+            # done here and not in a callback, so the progress shows under the button and not above the page
+            if st.button("Find the parts for me", type="primary", icon=":material/auto_awesome:", width="stretch"):
+                find_parts()
+                st.rerun()
             muted("Takes about 15 seconds. Or mark them yourself:")
         if ss.get("find_note"):
             (st.success if ss.regions else st.warning)(ss.find_note)
@@ -762,10 +763,13 @@ def mark_parts():
                 muted("<b>Marking can be easier.</b> Two free AI models can find the parts for you and follow their edges. "
                       "They are downloaded once from Hugging Face and run on this computer.")
                 if smart_status() == "missing":
-                    st.button(f"Exact edges ({smart.SIZE_MB} MB)", icon=":material/download:", on_click=on_get_smart)
+                    if st.button(f"Exact edges ({smart.SIZE_MB} MB)", icon=":material/download:"):
+                        get_smart()
+                        st.rerun()
                 more = detect.SIZE_MB + (smart.SIZE_MB if smart_status() == "missing" else 0)
-                st.button(f"Find parts automatically ({more} MB)", icon=":material/download:", on_click=on_get_smart,
-                          args=(True,))
+                if st.button(f"Find parts automatically ({more} MB)", icon=":material/download:"):
+                    get_smart(everything=True)
+                    st.rerun()
                 if ss.get("smart_error"):
                     st.error(ss.smart_error)
         parts_list(masks, names)

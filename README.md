@@ -1,10 +1,16 @@
 # Exterior Renovation Planner
 
+[![tests](https://github.com/piyushvashishtha193/Exterior-renovation-planner/actions/workflows/tests.yml/badge.svg)](https://github.com/piyushvashishtha193/Exterior-renovation-planner/actions/workflows/tests.yml)
+
+Upload a photo of a house front, try new materials on it, and get quantities and a cost estimate before any work starts.
+
+**[Try the live demo](https://exterior-renovation-planner.streamlit.app/)** and press *Open the marked example*.
+
+![One button finds the walls, windows, doors and roof; brick and wood are applied; the cost follows](docs/demo.gif)
+
+*Recorded in the app on one of the two sample photos, with the waiting time cut. Finding the parts automatically needs two [optional AI models](#automatic-marking-optional), so it runs on your own computer but not on the hosted demo.*
+
 By Piyush Vashishtha
-
-Upload a photo of a house front, mark the walls, pillars, railings etc., try materials on them and get a rough quantity and cost estimate before any work starts.
-
-Live demo: https://exterior-renovation-planner.streamlit.app/
 
 ## Run
 
@@ -13,7 +19,7 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Tests: `pip install pytest`, then `pytest`.
+Tests: `pip install pytest`, then `pytest`. They also run on GitHub after every push; tests that need the AI models are skipped there.
 
 ## How it works
 
@@ -111,7 +117,7 @@ core/project.py       save / open projects
 data/materials.csv    materials and rates
 data/extras.csv       extras and their starting rates
 samples/              example photos; the .json holds the marked example
-tests/                estimates, photos, PDF and the app itself
+tests/                estimates, angled walls, photos, PDF, AI models and the app itself
 ```
 
 Both sample houses are AI-generated images, used only for the demo.
