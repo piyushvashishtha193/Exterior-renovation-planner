@@ -176,10 +176,15 @@ def build_pdf(before, after, priced, summ, scale_note, project="Exterior renovat
     if measurements is not None and not measurements.empty:
         _heading(pdf, "Measured surfaces")
         m = measurements.copy()
-        m["All 4 sides"] = m["All 4 sides"].map(lambda v: "yes" if v else "")
+        # leave out columns that are empty for this house (no railings, no pillars ticked, no own measurements)
+        m = m.drop(columns=[c for c in ("Length (ft)", "Your measurement") if m[c].isna().all()]
+                   + ([] if m["All 4 sides"].any() else ["All 4 sides"]))
+        if "All 4 sides" in m:
+            m["All 4 sides"] = m["All 4 sides"].map(lambda v: "yes" if v else "")
         m = m.astype(object).where(m.notna(), "").astype(str)
-        _table(pdf, m, [60, 35, 30, 30, 30, 45],
-               right=("Area (sqft)", "Length (ft)", "Height (ft)", "All 4 sides", "Your measurement"))
+        widths = {"Region": 60, "Area (sqft)": 35, "Length (ft)": 30, "Height (ft)": 30, "All 4 sides": 30,
+                  "Your measurement": 45}
+        _table(pdf, m, [widths[c] for c in m.columns], right=[c for c in m.columns if c != "Region"])
         pdf.ln(6)
 
     if pdf.get_y() > pdf.h - 55:

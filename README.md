@@ -4,7 +4,7 @@ By Piyush Vashishtha
 
 Upload a photo of a house front, mark the walls, pillars, railings etc., try materials on them and get a rough quantity and cost estimate before any work starts.
 
-Live demo: [add link]
+Live demo: https://exterior-renovation-planner.streamlit.app/
 
 ## Run
 
@@ -64,10 +64,10 @@ Rates in `data/materials.csv` and `data/extras.csv` are rough Indian market figu
 ## Limitations
 
 - One photo gives one scale; walls further back or at an angle come out wrong.
-- Only the front is measured.
-- The door size is assumed (±7% on length, ±14% on area); the range shown with the total covers only this.
+- Only the front is measured. Pillars can be counted on all 4 sides with a tick.
+- The reference size is assumed (a door that is really 6.5 ft instead of 7 ft gives about 7% error on lengths and 14% on areas); the range shown with the total covers only this.
 - Parts are marked with help (snapping boxes, Magic) rather than detected fully automatically.
-- Without SAM 2, snapping needs a colour difference: it works on windows, doors, gates and pillars, less well where a balcony or wall has the same colour as what is next to it.
+- Without SAM 2, Magic often spills into a touching part of a similar colour (a dark door into a dark roof edge), and snapping needs a colour difference: it works on windows, doors, gates and pillars, less well where a balcony or wall has the same colour as what is next to it.
 - The PDF prints English letters only, and writes Rs. instead of ₹.
 - Estimates are advisory.
 

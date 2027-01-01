@@ -255,9 +255,13 @@ def choose_photo(ups):
                       "score": quality.score(stats, im.shape) if ok else 0})
     usable = [i for i, c in enumerate(cands) if c["ok"]]
     if not usable:
-        st.error(("None of these photos can be used. " if len(cands) > 1 else "This photo can't be used. ")
-                 + " ".join(cands[0]["problems"]))
-        muted("<br>".join(html.escape(t) for t in cands[0]["tips"]))
+        if len(cands) == 1:
+            st.error("This photo can't be used. " + " ".join(cands[0]["problems"]))
+        else:
+            st.error("None of these photos can be used.\n\n" + "\n".join(
+                f"- **{c['file'].name}**: {' '.join(c['problems'])}" for c in cands))
+        tips = dict.fromkeys(t for c in cands for t in c["tips"])              # each tip once
+        muted("<br>".join(html.escape(t) for t in tips))
         return
     if len(cands) == 1:
         load_photo(ups[0], f"{ups[0].name}-{ups[0].size}")
@@ -676,7 +680,7 @@ def mark_parts():
             if not ft_per_px()[1]:
                 st.button("Set the scale", icon=":material/straighten:", on_click=go, args=(STEPS[0], "Scale"),
                           disabled=tool == "Scale")
-                muted("Click both ends of the main door, or costs are only a guess.")
+                muted("Click both ends of something with a known size, like the main door, or costs are only a guess.")
 
         if box:
             x0, x1 = sorted((box["x0"], box["x1"]))
@@ -954,7 +958,7 @@ def cost():
         return
     fpp, measured = ft_per_px()
     if not measured:
-        st.warning("No scale is set. Click both ends of the main door to get real numbers.", icon=":material/straighten:")
+        st.warning("No scale is set. Click both ends of something with a known size, like the main door, to get real numbers.", icon=":material/straighten:")
         st.button("Set the scale", type="primary", on_click=go, args=(STEPS[0], "Scale"))
     elif bad := estimate.scale_problem(ss.regions, fpp):
         st.warning(f"The scale looks off: {bad[0]} come out about {bad[1]:.1f} ft tall. Set it again, and if the door is "

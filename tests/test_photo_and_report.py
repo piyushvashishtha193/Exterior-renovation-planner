@@ -101,3 +101,14 @@ def test_snap_gives_up_when_there_is_nothing_to_find():
     plain = np.full((400, 600, 3), 180, np.uint8)
     for box in ((100, 100, 300, 300), (0, 0, 600, 400), (10, 10, 14, 200)):     # inside, whole photo, a sliver
         assert snap_box(plain, box, "Window") is None
+
+
+def test_report_table_handles_every_mix_of_columns(example):
+    e = example
+    p = estimate.price(e["regions"], e["names"], CAT, e["eff"])
+    pillar = next(r["id"] for r in e["regions"] if r["part"] == "Pillar")
+    for wrap, own in ((set(), {}), ({pillar}, {}), ({pillar}, {e["regions"][0]["id"]: 120.0})):
+        table, _ = estimate.measure_table(e["regions"], e["masks"], e["names"], e["fpp"], wrap, own)
+        for t in (table, table[table["Region"] != "Railing 1"]):
+            pdf = report.build_pdf(e["img"], e["after"], p, estimate.summary(p["est"]), "door", "Test", t.drop(columns=["id"]))
+            assert pdf.startswith(b"%PDF")
