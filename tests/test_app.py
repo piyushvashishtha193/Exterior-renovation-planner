@@ -150,16 +150,89 @@ def test_pillar_on_four_sides_and_extras_raise_the_total():
     assert at.checkbox(key="ex_onGST").value and at.checkbox(key="side4" + pillar).value
 
 
-@pytest.mark.parametrize("status, offer", [("missing", True), ("off", False), ("ready", False)])
-def test_smart_model_is_only_offered_when_it_can_be_downloaded(monkeypatch, status, offer):
+@pytest.fixture
+def models(monkeypatch):
+    """Pretend the AI models are in a given state."""
     import streamlit as st
-    from core import smart
-    monkeypatch.setattr(smart, "status", lambda: status)
+    from core import detect, smart
+
+    def set_to(edges, parts):
+        monkeypatch.setattr(smart, "status", lambda *a: edges)
+        monkeypatch.setattr(detect, "status", lambda: parts)
+        st.cache_data.clear()
+    yield set_to
     st.cache_data.clear()
+
+
+@pytest.mark.parametrize("edges, parts, offers", [
+    ("off", "off", 0), ("missing", "missing", 2), ("ready", "missing", 1), ("ready", "ready", 0)])
+def test_models_are_only_offered_when_they_can_be_downloaded(models, edges, parts, offers):
+    models(edges, parts)
     at = start()
-    assert any(b.label == "Download it" for b in at.button) is offer
+    assert sum(b.label.startswith(("Exact edges", "Find parts automatically")) for b in at.button) == offers
     at.session_state["tool"] = "Magic"
     at.run()
     assert not at.exception
-    assert bool(at.slider) is (status != "ready")          # the colour range is for the simple Magic only
-    st.cache_data.clear()
+    assert bool(at.slider) is (edges != "ready")           # the colour range is for the simple Magic only
+
+
+def test_found_parts_become_regions_and_undo_removes_them(models, monkeypatch):
+    from core import detect, smart
+    models("ready", "ready")
+    monkeypatch.setattr(smart, "load", lambda: None)
+    monkeypatch.setattr(smart, "read", lambda model, img: "seen")
+    monkeypatch.setattr(detect, "load", lambda: None)
+    monkeypatch.setattr(detect, "find", lambda *a: [("Main wall", rect(100, 100, 1100, 600)), ("Door", rect(300, 300, 360, 500))])
+    at = start()
+    at.session_state["regions"] = []
+    at.run()
+    button(at, "Find the parts for me").click().run()
+    assert not at.exception
+    assert [r["part"] for r in at.session_state["regions"]] == ["Main wall", "Door"]
+    button(at, "Undo").click().run()
+    assert at.session_state["regions"] == []
+
+
+def test_finding_nothing_says_so(models, monkeypatch):
+    from core import detect, smart
+    models("ready", "ready")
+    monkeypatch.setattr(smart, "load", lambda: None)
+    monkeypatch.setattr(smart, "read", lambda model, img: "seen")
+    monkeypatch.setattr(detect, "load", lambda: None)
+    monkeypatch.setattr(detect, "find", lambda *a: [])
+    at = start()
+    at.session_state["regions"] = []
+    at.run()
+    button(at, "Find the parts for me").click().run()
+    assert at.session_state["regions"] == [] and at.warning and not at.exception
+
+
+def test_wrongly_recognised_part_can_be_renamed():
+    at = start()
+    wall = at.session_state["regions"][0]
+    wall["material"], wall["color"] = "Granite slab cladding", "#8F8A85"
+    at.run()
+    at.selectbox(key="type" + wall["id"]).set_value("Pillar").run()
+    assert at.session_state["regions"][0]["part"] == "Pillar" and materials(at)[0] == "Granite slab cladding"
+    at.selectbox(key="type" + wall["id"]).set_value("Window").run()          # granite doesn't suit a window
+    assert at.session_state["regions"][0]["part"] == "Window" and materials(at)[0] == "Keep original"
+
+
+def test_corners_change_the_sizes_and_survive_every_step():
+    at = start()
+    at.session_state["ref"] = [(200.0, 150.0), (200.0, 400.0)]
+    at.run()
+    wall = at.session_state["regions"][0]["id"]
+    area = lambda: dict(zip(at.session_state["facts"]["table"]["id"], at.session_state["facts"]["table"]["Area (sqft)"]))[wall]
+    flat = area()
+    at.session_state["angled"] = True
+    at.session_state["corners"] = [(100.0, 60.0), (1100.0, 180.0), (1100.0, 520.0), (100.0, 640.0)]
+    at.session_state["tool"] = "Scale"
+    at.run()
+    assert not at.exception and area() > 1.2 * flat                    # the far side is bigger than it looks
+    at.session_state["regions"][0]["material"] = "Exterior wall tiles (2x1 ft)"
+    for step in (DESIGN, COST, REPORT, MARK):
+        go(at, step)
+    assert at.session_state["angled"] and area() > 1.2 * flat
+    at.toggle(key="angled").set_value(False).run()
+    assert at.session_state["corners"] == [] and area() == flat

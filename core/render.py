@@ -196,7 +196,27 @@ def _clear_old_railing(img, m, ppf):
     return out
 
 
-def apply_design(img, regions, masks, catalog, ppf):
+def _on_wall(plane, m, ppf, draw):
+    """Draws on the flattened wall and lays the result back into the photo, so tiles get smaller with
+    distance and window frames follow the wall. draw(shape, ppf, flatten) -> (picture, alpha)."""
+    H, W = m.shape
+    outline = np.vstack(cv2.findContours(m.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0])[:, 0]
+    p = plane.points(outline)
+    (x0, y0), (x1, y1) = p.min(0) - 0.5, p.max(0) + 0.5
+    ppf = min(1.5 * ppf, 2400 / max(x1 - x0, y1 - y0))                  # a little sharper than the photo
+    shape = int((y1 - y0) * ppf) + 1, int((x1 - x0) * ppf) + 1
+    to_feet = np.diag([plane.ft_per_unit, plane.ft_per_unit, 1]) @ plane.matrix
+    back = np.linalg.inv(to_feet) @ np.array([[1 / ppf, 0, x0], [0, 1 / ppf, y0], [0, 0, 1]])        # wall -> photo
+
+    def flatten(a):
+        return cv2.warpPerspective(a, back, shape[::-1], flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+    tex, a = draw(shape, ppf, flatten)
+    return (cv2.warpPerspective(tex.astype(np.float32), back, (W, H), flags=cv2.INTER_LINEAR),
+            cv2.warpPerspective(a.astype(np.float32), back, (W, H), flags=cv2.INTER_LINEAR))
+
+
+def apply_design(img, regions, masks, catalog, ppf, plane=None):
+    """plane: the wall's position when the photo was taken at an angle (see plane.py)."""
     # A new railing replaces the old one: take the old bars out of the photo, let the wall and
     # windows behind run on underneath in their new materials, and draw the new railing last.
     rails = [r for r in regions if r["part"] == "Railing" and masks[r["id"]].any()
@@ -228,13 +248,22 @@ def apply_design(img, regions, masks, catalog, ppf):
         row = catalog.loc[mat]
         pw = row.get("pattern_w") if row.get("pattern_w") == row.get("pattern_w") else None
         ph = row.get("pattern_h") if row.get("pattern_h") == row.get("pattern_h") else None
+        angled = plane is not None and plane.angled and not plane.too_far(m)
         if row["render"] == "window":
-            res, a = _windows(img, m, color, ppf)
+            if angled:
+                res, a = _on_wall(plane, m, ppf, lambda shape, k, flatten: _windows(
+                    flatten(img), flatten(m.astype(np.uint8)) > 0, color, k))
+            else:
+                res, a = _windows(img, m, color, ppf)
             a = cv2.GaussianBlur(a, (3, 3), 0)[..., None]
             out = out * (1 - a) + res * a
             continue
         seed = sum(map(ord, mat + color))
-        tex, a = make_texture(row["render"], img.shape, color, ppf, seed=seed, pw=pw, ph=ph)
+        if angled:
+            tex, a = _on_wall(plane, m, ppf, lambda shape, k, flatten: make_texture(
+                row["render"], shape, color, k, seed=seed, pw=pw, ph=ph))
+        else:
+            tex, a = make_texture(row["render"], img.shape, color, ppf, seed=seed, pw=pw, ph=ph)
 
         # Keep the photo's light and shadow, not its old surface texture: the broad lighting
         # (sun, shade, shadows of plants) comes from a blurred copy made only from this

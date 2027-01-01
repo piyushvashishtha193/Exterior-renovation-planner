@@ -159,6 +159,8 @@ function draw(root) {
     const a = d.pts[d.pts.length - 1], b = closing ? d.pts[0] : [st.cur.x, st.cur.y];
     s += `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="#FFD600" stroke-width="2" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>`;
   }
+  (d.grid || []).forEach(l => s += `<line x1="${l[0]}" y1="${l[1]}" x2="${l[2]}" y2="${l[3]}" stroke="#FFC928" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`);
+  (d.corners || []).forEach(p => s += dot(p, '#FFC928', 5.5));
   d.pts.forEach((p, i) => s += dot(p, '#FFD600', i === 0 && d.pts.length > 2 ? (closing ? 10 : 7) : 4.5));
   if (d.ref.length === 2) s += `<line x1="${d.ref[0][0]}" y1="${d.ref[0][1]}" x2="${d.ref[1][0]}" y2="${d.ref[1][1]}" stroke="#E61E1E" stroke-width="3" vector-effect="non-scaling-stroke"/>`;
   d.ref.forEach(p => s += dot(p, '#E61E1E', 5.5));
@@ -192,12 +194,13 @@ def to_data_url(arr, quality=88):
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
-def photo_canvas(src, w, h, tool, pts, ref, hint, key="canvas"):
+def photo_canvas(src, w, h, tool, pts, ref, hint, corners=(), grid=(), key="canvas"):
     """Returns (click, box): click = {x, y, close} for a single click (close = it landed on the first
     point of the shape being drawn), box = {x0, y0, x1, y1} for a drag with the Draw or Erase tool.
     Both are in photo pixels and are None when nothing happened this run."""
     component = st.components.v2.component("reno_canvas", css=CSS, js=JS)
     res = component(data={"src": src, "w": w, "h": h, "tool": tool, "hint": hint,
-                          "pts": [list(p) for p in pts], "ref": [list(p) for p in ref]},
+                          "pts": [list(p) for p in pts], "ref": [list(p) for p in ref],
+                          "corners": [list(p) for p in corners], "grid": [list(g) for g in grid]},
                     key=key, on_click_change=lambda: None, on_box_change=lambda: None)
     return getattr(res, "click", None), getattr(res, "box", None)

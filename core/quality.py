@@ -16,6 +16,17 @@ def read_photo(file):
         return None
 
 
+def lens(file):
+    """35 mm equivalent focal length the phone wrote into the photo, or None."""
+    try:
+        if hasattr(file, "seek"):
+            file.seek(0)
+        mm = Image.open(file).getexif().get_ifd(0x8769).get(0xA405)
+        return float(mm) if mm and 10 <= mm <= 300 else None
+    except Exception:
+        return None
+
+
 def resize_max(img, max_side=1280):
     h, w = img.shape[:2]
     s = max_side / max(h, w)

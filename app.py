@@ -9,10 +9,11 @@ import pandas as pd
 import streamlit as st
 from PIL import Image
 
-from core import estimate, project, quality, render, report, smart
+from core import detect, estimate, project, quality, render, report, smart
 from core.canvas import photo_canvas, to_data_url
 from core.compare import compare
 from core.estimate import KEEP, MONEY, inr
+from core.plane import Plane, order_corners
 from core.regions import (PART_COLORS, PART_TYPES, exclusive_masks, label_counts, load_example, magic_select,
                           new_region, overlay, polygon_mask, snap_box)
 
@@ -54,7 +55,7 @@ ss = st.session_state
 for k, v in {"img": None, "regions": [], "pts": [], "ref": [], "ref_ft": 7.0, "after": None, "after_sig": None,
              "designs": {}, "step": STEPS[0], "warn": [], "wrap": set(), "overrides": {}, "history": [],
              "open_id": None, "tool": "Draw", "tol": 22, "snap": True, "ref_kind": "Main door (7 ft)", "ref_custom": 7.0,
-             "view": "Slider", "extras": {}, "catalog": estimate.load_catalog(ROOT / "data" / "materials.csv")}.items():
+             "view": "Slider", "angled": False, "corners": [], "lens": None, "extras": {}, "catalog": estimate.load_catalog(ROOT / "data" / "materials.csv")}.items():
     ss.setdefault(k, v)
 ss.catalog = with_new_materials(ss.catalog)
 ss.extras = with_all_extras(ss.extras)
@@ -63,26 +64,36 @@ ss.extras = with_all_extras(ss.extras)
 def keep_choices():
     """Streamlit forgets a widget's value as soon as it isn't on screen. These have to survive a trip
     to another tool or step: forgetting them would change the scale or merge split pillars."""
-    for k in [k for k in ss if k in ("tool", "tol", "snap", "ref_kind", "ref_custom", "view") or str(k).startswith("same")]:
+    for k in [k for k in ss if k in ("tool", "tol", "snap", "angled", "ref_kind", "ref_custom", "view") or str(k).startswith("same")]:
         ss[k] = ss[k]
 
 
 keep_choices()
 
 
-def ft_per_px():
-    """Real-world scale. Falls back to assuming the photo spans 40 ft."""
-    f = estimate.scale_from_reference(*ss.ref, ss.ref_ft) if len(ss.ref) == 2 else None
-    return (f, True) if f else (40.0 / ss.img.shape[1], False)
+def wall():
+    """(the wall as a Plane in feet, whether its scale was measured). Without a reference the photo is
+    taken to span 40 ft; without four corners the wall is taken to face the camera."""
+    key = (ss.img.shape[:2], tuple(ss.corners) if ss.angled else (), ss.lens)
+    if ss.get("plane_key") != key:
+        ss.plane, ss.plane_key = Plane(ss.img.shape, ss.corners if ss.angled else None, ss.lens), key
+    f = estimate.scale_from_reference(*ss.ref, ss.ref_ft, ss.plane) if len(ss.ref) == 2 else None
+    return ss.plane.scaled(f or 40.0 / ss.img.shape[1]), f is not None
+
+
+def draw_design(regions, masks):
+    plane = wall()[0]
+    return render.apply_design(ss.img, regions, masks, ss.catalog, 1 / plane.ft_per_unit, plane)
 
 
 def reset_work():
     for k in [k for k in ss if str(k).startswith(("mat", "col", "rates", "canvas", "ov_", "meas", "same", "ex_", "facts",
-                                                  "thumb", "side4", "part_"))]:
+                                                  "thumb", "side4", "part_", "type"))]:
         del ss[k]
     ss.update(regions=[], pts=[], ref=[], ref_ft=7.0, ref_kind="Main door (7 ft)", after=None, after_sig=None,
               designs={}, step=STEPS[0], wrap=set(), overrides={}, history=[], open_id=None, last_magic=None,
-              last_box=None, seen=None,
+              last_box=None, seen=None, find_note=None,
+              corners=[], angled=False, lens=None,
               tool="Draw", view="Slider")
 
 
@@ -102,7 +113,7 @@ def load_photo(up, key):
     if not ok:
         return problems, tips
     reset_work()
-    ss.img, ss.warn, ss.photo_key, ss.img_url = img, problems, key, to_data_url(img)
+    ss.img, ss.warn, ss.photo_key, ss.img_url, ss.lens = img, problems, key, to_data_url(img), quality.lens(up)
     return None
 
 
@@ -121,7 +132,7 @@ def open_project(f):
     if p["ref_kind"] not in REF_PRESETS:            # saved by an older version: work it out from the length
         p["ref_kind"] = next((k for k, ft in REF_PRESETS.items() if ft == p["ref_ft"]), "Custom")
     reset_work()
-    ss.update(**p, ref_custom=float(p["ref_ft"]), project_key=f"{f.name}-{f.size}", warn=[],
+    ss.update(**p, angled=bool(p["corners"]), ref_custom=float(p["ref_ft"]), project_key=f"{f.name}-{f.size}", warn=[],
               img_url=to_data_url(p["img"]))
     ss.catalog, ss.extras = with_new_materials(ss.catalog), with_all_extras(ss.extras)
     share_where_equal()
@@ -194,12 +205,12 @@ def html_table(df, right=(), pictures=None, sum_row=False):
 
 def facts():
     """Masks, names and measurements of the marked parts; worked out again only when they change."""
-    fpp = ft_per_px()[0]
-    sig = (tuple((r["id"], r["part"], int(r["mask"].sum())) for r in ss.regions), fpp,
+    plane = wall()[0]
+    sig = (tuple((r["id"], r["part"], int(r["mask"].sum())) for r in ss.regions), (plane.ft_per_unit, ss.plane_key),
            tuple(sorted(ss.wrap)), tuple(sorted(ss.overrides.items())))
     if ss.get("facts_sig") != sig:
         masks, names = exclusive_masks(ss.regions), label_counts(ss.regions)
-        table, effective = estimate.measure_table(ss.regions, masks, names, fpp, ss.wrap, ss.overrides)
+        table, effective = estimate.measure_table(ss.regions, masks, names, plane, ss.wrap, ss.overrides)
         ss.facts_sig = sig
         ss.facts = {"masks": masks, "names": names, "table": table, "effective": effective, "sig": sig}
     return ss.facts
@@ -212,7 +223,7 @@ def priced(regions=None):
 
 def cost_range():
     """(low, high) total for how far off the reference could be, or None without a scale."""
-    if not ft_per_px()[1]:
+    if not wall()[1]:
         return None
     f = facts()
     return estimate.price_range(ss.regions, f["names"], ss.catalog, f["effective"], ss.extras,
@@ -227,7 +238,7 @@ def refresh_preview():
         return
     if any(r["material"] != KEEP for r in ss.regions):
         with st.spinner("Updating preview..."):
-            ss.after = render.apply_design(ss.img, ss.regions, f["masks"], ss.catalog, 1 / ft_per_px()[0])
+            ss.after = draw_design(ss.regions, f["masks"])
             ss.after_url = to_data_url(ss.after)
     else:
         ss.after = None
@@ -360,7 +371,7 @@ H, W = img.shape[:2]
 
 
 def project_file(args=(ss.img, ss.regions, ss.ref, ss.ref_ft, ss.catalog, ss.designs, ss.wrap, ss.overrides,
-                       ss.ref_kind, ss.extras)):
+                       ss.ref_kind, ss.extras, ss.corners if ss.angled else [], ss.lens)):
     return project.save(*args)          # runs when the button is clicked, outside the page's session
 
 
@@ -392,9 +403,9 @@ status_box = status_col.empty()          # filled in at the end, when this run's
 
 
 def show_status():
-    n, (f, ok) = len(ss.regions), ft_per_px()
+    n, (plane, ok) = len(ss.regions), wall()
     bits = [f"<span><b>{n}</b> part{'s' if n != 1 else ''} marked</span>" if n else '<span class="todo">No parts marked</span>',
-            f"<span>Scale <b>1 ft = {1 / f:.0f} px</b></span>" if ok else '<span class="todo">Scale not set</span>']
+            f"<span>Scale <b>1 ft = {1 / plane.ft_per_unit:.0f} px</b>{', angle corrected' if plane.angled else ''}</span>" if ok else '<span class="todo">Scale not set</span>']
     total = priced()["total"] if n else 0
     if total:
         bits.append(f"<span>Estimate <b>{rupees(total)}</b></span>")
@@ -503,15 +514,61 @@ def ask_smart(how, *what):
         return None
 
 
-def on_get_smart():
+@st.cache_resource(show_spinner=False)
+def detector_model():
+    return detect.load()
+
+
+@st.cache_data(show_spinner=False)
+def detect_status():
+    return detect.status()
+
+
+def on_find_parts():
+    """Mark the whole house automatically. The result is a draft: every part can be corrected after."""
+    found = None
+    with st.spinner("Finding the walls, windows, doors and railings. This takes about 15 seconds..."):
+        found = ask_smart(lambda sam, seen, shape: detect.find(detector_model(), sam, seen, ss.img))
+    if not found:
+        ss.find_note = "No parts were found in this photo. Mark them with Draw instead."
+        return
+    snapshot()
+    ss.regions = [new_region(part, mask, "auto") for part, mask in found]
+    ss.open_id = None
+    ss.find_note = (f"Found {len(found)} parts. Erase what doesn't belong, and use the pencil where a part is something "
+                    "else. Pillars, balcony slabs and parapets still need a box from you.")
+    door = detect.door_height(found) if not ss.ref else None
+    if door:
+        ss.ref, ss.ref_kind, ss.ref_ft = list(door), "Main door (7 ft)", 7.0
+        ss.find_note += " The scale is set from the door, taken as 7 ft."
+    ss.whole_page = True
+
+
+def on_part_type(rid):
+    """A part was recognised as the wrong thing."""
+    r = next(x for x in ss.regions if x["id"] == rid)
+    new = ss["type" + rid]
+    if new == r["part"]:
+        return
+    snapshot()
+    r["part"] = new
+    if r["material"] not in estimate.suitable(ss.catalog, new):
+        r["material"], r["color"] = KEEP, None
+    if ss.open_id == rid:
+        ss.open_id = None
+    ss.whole_page = True
+
+
+def on_get_smart(everything=False):
     try:
-        with st.spinner(f"Downloading {smart.SIZE_MB} MB..."):
-            smart.download()
+        with st.spinner("Downloading..."):
+            detect.download() if everything else smart.download()
     except Exception:
         ss.smart_error = "The download didn't work. Check the internet connection and try again."
     else:
         ss.smart_error = None
     smart_status.clear()
+    detect_status.clear()
 
 
 def add_box(box, part):
@@ -538,6 +595,31 @@ def on_snap():
         add_box(last["box"], last["part"])
 
 
+def on_angled():
+    ss.corners = []                              # four new corners when switched on, none when off
+    ss.whole_page = True
+
+
+def wall_grid():
+    """Lines of a flat grid on the wall, to see whether the four corners were right."""
+    plane = wall()[0]
+    if not plane.angled:
+        return []
+    (x0, y0), _, (x1, y1), _ = plane.points(order_corners(ss.corners))
+    lines = [((x, y0), (x, y1)) for x in np.linspace(x0, x1, 7)] + [((x0, y), (x1, y)) for y in np.linspace(y0, y1, 5)]
+    return [[*a, *b] for a, b in (plane.photo_points(line).tolist() for line in lines)]
+
+
+def add_corner(p):
+    ss.corners = (ss.corners if len(ss.corners) < 4 else []) + [p]
+    if len(ss.corners) == 4:
+        if not wall()[0].angled:
+            ss.corners = []
+            st.toast("Those four points don't form a rectangle seen at an angle. Try again, going around it.",
+                     icon=":material/info:")
+        st.rerun()
+
+
 def tool_panel(tool, names):
     """Options and one line of help for the chosen tool. Returns the part type being marked."""
     part = ss.get("part_pick", PART_TYPES[0])
@@ -552,9 +634,16 @@ def tool_panel(tool, names):
         if length != ss.ref_ft:
             ss.ref_ft = length
             st.rerun()
-        muted("Click its two ends on the photo, such as the top and bottom of the door. Zoom in to be exact.")
-        if ss.ref and st.button("Clear these points", icon=":material/close:"):
-            ss.ref = []
+        st.toggle("Photo taken at an angle", key="angled", on_change=on_angled,
+                  help="When one side of the house is further away, it looks smaller. Four corners show by how much, "
+                       "so areas, tiles and window frames come out right.")
+        if ss.angled and len(ss.corners) < 4:
+            muted(f"<b>Corner {len(ss.corners) + 1} of 4.</b> Click the corners of something that is really a rectangle "
+                  "and flat on the front, like the whole front wall or a big window. Larger is more exact.")
+        else:
+            muted("Click its two ends on the photo, such as the top and bottom of the door. Zoom in to be exact.")
+        if (ss.ref or ss.corners) and st.button("Clear these points", icon=":material/close:"):
+            ss.ref, ss.corners = [], []
             st.rerun()
         return part
 
@@ -619,15 +708,18 @@ def parts_list(masks, names):
     if not ss.regions:
         muted("Nothing marked yet. Start with the main wall. Windows, doors, gates and railings are cut out of the "
               "wall by themselves, whatever order you mark them in.")
-    f, ok = ft_per_px()
+    ok, area = wall()[1], dict(zip(facts()["table"]["id"], facts()["table"]["Area (sqft)"]))
     with st.container(gap=None, key="partrows"):
         for r in list(ss.regions):
-            size = f'{masks[r["id"]].sum() * f * f:,.0f} sqft' if ok else f'{masks[r["id"]].mean() * 100:.0f}%'
+            size = f'{area[r["id"]]:,.0f} sqft' if ok else f'{masks[r["id"]].mean() * 100:.0f}%'
             adding = r["id"] == ss.open_id
             with st.container(horizontal=True, vertical_alignment="center", gap="small"):
                 st.markdown(f'<div class="part"><i style="background:{hexcol(r["part"])}"></i>{names[r["id"]]} '
                             f'{"<em>adding</em>" if adding else f"<span>{size}</span>"}</div>',
                             unsafe_allow_html=True, width="stretch")
+                with st.popover("", icon=":material/edit:", type="tertiary", help=f"Change what {names[r['id']]} is"):
+                    ss["type" + r["id"]] = r["part"]
+                    st.selectbox("This part is a", PART_TYPES, key="type" + r["id"], on_change=on_part_type, args=(r["id"],))
                 st.button("", icon=":material/add:", key="more" + r["id"], type="tertiary", disabled=adding,
                           help=f"Add more to {names[r['id']]}", on_click=on_add_more, args=(r["id"], r["part"]))
                 if st.button("", icon=":material/delete:", key="del" + r["id"], type="tertiary",
@@ -639,7 +731,7 @@ def parts_list(masks, names):
 
 @st.fragment
 def mark_parts():
-    if ss.step != STEPS[0]:                      # the button below the photo was clicked
+    if ss.step != STEPS[0] or ss.pop("whole_page", False):       # something outside this part of the page changed
         st.rerun()
     keep_choices()
     if ss.tool is None:                          # clicking the active tool again deselects it
@@ -651,33 +743,49 @@ def mark_parts():
     canvas, side = st.columns([2.5, 1], gap="large")
 
     with side:
+        if detect_status() == "ready" and not ss.regions:
+            st.button("Find the parts for me", type="primary", icon=":material/auto_awesome:", width="stretch",
+                      on_click=on_find_parts)
+            muted("Takes about 15 seconds. Or mark them yourself:")
+        if ss.get("find_note"):
+            (st.success if ss.regions else st.warning)(ss.find_note)
+            if st.button("OK", key="find_ok"):
+                ss.find_note = None
+                st.rerun()
         tool = st.segmented_control("Tool", TOOLS, key="tool", label_visibility="collapsed", width="stretch")
         if ss.get("last_tool") != tool:          # switching tools drops half-drawn points
             ss.pts, ss.last_tool = [], tool
         with st.container(border=True):
             part = tool_panel(tool, names)
-        if smart_status() == "missing" and tool in ("Draw", "Magic"):
+        if "missing" in (smart_status(), detect_status()) and tool in ("Draw", "Magic"):
             with st.container(border=True):
-                muted(f"<b>Marking can be more exact.</b> The free SAM 2 model follows walls and railings better. "
-                      f"It is downloaded once from Hugging Face ({smart.SIZE_MB} MB) and runs on this computer.")
-                st.button("Download it", icon=":material/download:", on_click=on_get_smart)
+                muted("<b>Marking can be easier.</b> Two free AI models can find the parts for you and follow their edges. "
+                      "They are downloaded once from Hugging Face and run on this computer.")
+                if smart_status() == "missing":
+                    st.button(f"Exact edges ({smart.SIZE_MB} MB)", icon=":material/download:", on_click=on_get_smart)
+                more = detect.SIZE_MB + (smart.SIZE_MB if smart_status() == "missing" else 0)
+                st.button(f"Find parts automatically ({more} MB)", icon=":material/download:", on_click=on_get_smart,
+                          args=(True,))
                 if ss.get("smart_error"):
                     st.error(ss.smart_error)
         parts_list(masks, names)
 
     with canvas.container(key="photo"):
-        sig = [(r["id"], int(r["mask"].sum())) for r in ss.regions]
+        sig = [(r["id"], r["part"], int(r["mask"].sum())) for r in ss.regions]
         if ss.get("ov_sig") != sig or ss.get("ov_img") is None:
             ss.ov_img = to_data_url(overlay(img, ss.regions, masks, names=names))     # only re-encode when parts change
             ss.ov_sig = sig
         hint = {"Magic": "Click to select, drag to move, Ctrl+scroll to zoom",
                 "Draw": "Drag a box around it, or click points", "Erase": "Drag a box to erase",
                 "Scale": "Click both ends"}[tool]
-        click, box = photo_canvas(ss.ov_img, W, H, tool, ss.pts, ss.ref, hint)
+        if tool == "Scale" and ss.angled and len(ss.corners) < 4:
+            hint = "Click the four corners"
+        click, box = photo_canvas(ss.ov_img, W, H, tool, ss.pts, ss.ref, hint, ss.corners if ss.angled else [],
+                                  wall_grid() if tool == "Scale" else [])
         with st.container(horizontal=True, vertical_alignment="center"):
             st.button("Choose materials", type="primary", icon=":material/arrow_forward:", on_click=go,
                       args=(STEPS[1],), disabled=not ss.regions)
-            if not ft_per_px()[1]:
+            if not wall()[1]:
                 st.button("Set the scale", icon=":material/straighten:", on_click=go, args=(STEPS[0], "Scale"),
                           disabled=tool == "Scale")
                 muted("Click both ends of something with a known size, like the main door, or costs are only a guess.")
@@ -698,10 +806,12 @@ def mark_parts():
                 st.rerun()
         if click:
             p = (click["x"], click["y"])
-            if tool == "Scale":
+            if tool == "Scale" and ss.angled and len(ss.corners) < 4:
+                add_corner(p)
+            elif tool == "Scale":
                 ss.ref = (ss.ref if len(ss.ref) < 2 else []) + [p]      # a third click starts again
                 if len(ss.ref) == 2:
-                    if not ft_per_px()[1]:
+                    if not wall()[1]:
                         ss.ref = ss.ref[:1]
                         st.toast("Those two points are almost the same. Click the other end.", icon=":material/info:")
                     st.rerun()     # full rerun so the new scale shows everywhere
@@ -791,8 +901,7 @@ def design_card(name):
     sig = (f["sig"][:2], tuple((r["material"], r["color"]) for r in regs))
     cached = ss.get("thumb" + name)
     if cached is None or cached[0] != sig:
-        pic = ss.after if sig == ss.after_sig and ss.after is not None else render.apply_design(
-            img, regs, f["masks"], ss.catalog, 1 / ft_per_px()[0])
+        pic = ss.after if sig == ss.after_sig and ss.after is not None else draw_design(regs, f["masks"])
         cached = ss["thumb" + name] = (sig, to_data_url(cv2.resize(pic, (480, int(480 * H / W)), interpolation=cv2.INTER_AREA)))
     with st.container(border=True):
         st.image(cached[1], width="stretch")
@@ -956,11 +1065,11 @@ def cost():
     if not ss.regions:
         nothing_marked()
         return
-    fpp, measured = ft_per_px()
+    plane, measured = wall()
     if not measured:
         st.warning("No scale is set. Click both ends of something with a known size, like the main door, to get real numbers.", icon=":material/straighten:")
         st.button("Set the scale", type="primary", on_click=go, args=(STEPS[0], "Scale"))
-    elif bad := estimate.scale_problem(ss.regions, fpp):
+    elif bad := estimate.scale_problem(ss.regions, plane):
         st.warning(f"The scale looks off: {bad[0]} come out about {bad[1]:.1f} ft tall. Set it again, and if the door is "
                    "partly hidden (behind a gate, say) use a window (4 ft) or the floor height (10 ft) instead.",
                    icon=":material/straighten:")
@@ -1032,7 +1141,7 @@ def report_step():
         st.info("The report needs at least one part with a new material.", icon=":material/info:")
         st.button("Choose materials", type="primary", on_click=go, args=(STEPS[1],))
         return
-    summ, measured = estimate.summary(est), ft_per_px()[1]
+    summ, measured = estimate.summary(est), wall()[1]
     a, b = st.columns([1.75, 1], gap="large")
     with a:
         x, y = st.columns(2)
@@ -1048,6 +1157,8 @@ def report_step():
                        icon=":material/translate:")
         note = (f"reference of {ss.ref_ft:g} ft marked on the photo" if measured
                 else "assumed photo width of 40 ft (no reference marked)")
+        if wall()[0].angled:
+            note += "; sizes corrected for the angle the photo was taken at"
         now = {r["id"]: (r["material"], r["color"]) for r in ss.regions}
         others = []
         for name, d in ss.designs.items():

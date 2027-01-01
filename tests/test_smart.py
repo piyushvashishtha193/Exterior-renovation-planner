@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from core import quality, smart
+from core import detect, quality, smart
 from core.regions import load_example
 
 ROOT = Path(__file__).parent.parent
@@ -60,3 +60,28 @@ def test_tidy_drops_crumbs_and_fills_solid_parts_only():
     assert smart._tidy(m, "Window").sum() == 200 * 200
     assert smart._tidy(m, "Main wall").sum() == 200 * 200 - 40 * 40
     assert not smart._tidy(np.zeros_like(m), "Window").any()
+
+
+def part_mask(part):
+    return np.any([r["mask"] for r in REGIONS if r["part"] == part], axis=0)
+
+
+def test_door_sets_the_scale_only_when_all_of_it_shows():
+    door, gate = inside((300, 200, 400, 420)), inside((100, 421, 700, 600))
+    (x0, top), (x1, bottom) = detect.door_height([("Door", door)])
+    assert x0 == x1 and (top, bottom) == (200, 419)
+    assert detect.door_height([("Door", door), ("Gate", gate)]) is None              # hidden below by a gate
+    assert detect.door_height([("Door", inside((300, 200, 600, 420)))]) is None      # too wide for a door
+    assert detect.door_height([("Window", door)]) is None
+
+
+@pytest.mark.skipif(detect.status() != "ready", reason="the detection models are not downloaded")
+def test_whole_house_is_found_without_a_click(sam):
+    found = detect.find(detect.load(), *sam, IMG)
+    for part, least in (("Window", 0.8), ("Door", 0.8), ("Gate", 0.85), ("Railing", 0.75)):
+        mine = np.any([m for p, m in found if p == part], axis=0)
+        true = part_mask(part) & (~part_mask("Gate") if part == "Door" else True)
+        true = true & ~part_mask("Railing") if part == "Window" else true
+        mine = mine & ~part_mask("Railing") if part == "Window" else mine
+        assert match(mine, true) > least, part
+    assert detect.door_height(found) is None                                         # this door is behind the gate

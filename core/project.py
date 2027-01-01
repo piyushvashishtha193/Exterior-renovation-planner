@@ -13,13 +13,16 @@ import pandas as pd
 VERSION = 1
 
 
-def save(img, regions, ref, ref_ft, catalog, designs, wrap=(), overrides=None, ref_kind=None, extras=None):
+def save(img, regions, ref, ref_ft, catalog, designs, wrap=(), overrides=None, ref_kind=None, extras=None,
+         corners=(), lens=None):
     meta = {
         "version": VERSION,
         "regions": [{k: r[k] for k in ("id", "part", "source", "material", "color")} for r in regions],
         "ref": [list(p) for p in ref],
         "ref_ft": ref_ft,
         "ref_kind": ref_kind,
+        "corners": [list(p) for p in corners],
+        "lens": lens,
         "designs": {name: {rid: list(v) for rid, v in d.items()} for name, d in designs.items()},
         "catalog": catalog.reset_index().to_csv(index=False),
         "wrap": sorted(wrap),
@@ -46,7 +49,9 @@ def load(data):
         "regions": regions,
         "ref": [tuple(p) for p in meta["ref"]],
         "ref_ft": meta["ref_ft"],
-        "ref_kind": meta.get("ref_kind"),          # missing in files saved by older versions
+        "ref_kind": meta.get("ref_kind"),          # this and the next two are missing in older files
+        "corners": [tuple(p) for p in meta.get("corners", [])],
+        "lens": meta.get("lens"),
         "designs": {n: {rid: tuple(v) for rid, v in d.items()} for n, d in meta["designs"].items()},
         "catalog": pd.read_csv(io.StringIO(meta["catalog"])).set_index("material"),
         "wrap": set(meta.get("wrap", [])),

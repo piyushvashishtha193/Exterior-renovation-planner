@@ -1,6 +1,6 @@
 """Area -> quantity -> cost.
 
-area_sqft    = pixels in region x (ft per px)^2
+area_sqft    = pixels in region x (ft per px)^2; at an angle each pixel has its own size (plane.py)
 length_rft   = horizontal run of the region x ft per px, added up floor by floor   (railings)
 gross        = net x (1 + wastage%)
 purchase qty = ceil(gross x coats / coverage per unit)
@@ -13,6 +13,8 @@ import math
 import cv2
 import numpy as np
 import pandas as pd
+
+from core.plane import as_plane
 
 MIN_REF_PX = 8         # two scale clicks closer than this are a mis-click, not a door
 BRIDGE_FT = 2.0        # a railing is taken as continuous across gaps smaller than this
@@ -53,58 +55,78 @@ def suitable(catalog, part):
     return [m for m, row in catalog.iterrows() if part in row["applies_to"].split("|")]
 
 
-def scale_from_reference(p1, p2, real_ft):
-    """ft per px, or None when the two points are too close together to mean anything."""
-    px = math.dist(p1, p2)
-    return real_ft / px if px >= MIN_REF_PX and real_ft else None
+def scale_from_reference(p1, p2, real_ft, plane=None):
+    """ft per px, or None when the two points are too close together to mean anything. With the
+    wall's plane given, the distance is taken along the wall instead of across the photo."""
+    if math.dist(p1, p2) < MIN_REF_PX or not real_ft:
+        return None
+    if plane is not None:
+        p1, p2 = plane.scaled(1.0).points([p1, p2])
+    return real_ft / math.dist(p1, p2)
 
 
-def run_length(mask, ft_per_px):
+def _extents(mask, plane):
+    """[(x0, y0, x1, y1, pixels)] of each separate piece, in feet on the wall."""
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
+    if n < 2:
+        return []
+    x, y, sqft = plane.maps()
+    out = []
+    for i in range(1, n):
+        x0, y0, w, h, px = stats[i]
+        box = np.s_[y0:y0 + h, x0:x0 + w]
+        m = lab[box] == i
+        px_ft = math.sqrt(sqft[box][m].mean())                # positions are pixel centres: add half a pixel each side
+        xs, ys = x[box][m], y[box][m]
+        out.append((xs.min() - px_ft / 2, ys.min() - px_ft / 2, xs.max() + px_ft / 2, ys.max() + px_ft / 2, px))
+    return out
+
+
+def run_length(mask, scale):
     """Running feet of a railing. Pieces on different floors are added up; on one floor small gaps
     are bridged (posts, a plant in front) but the space between two separate balconies is not."""
-    n, _, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
-    pieces = [stats[i] for i in range(1, n)]
-    if not pieces:
-        return 0.0
-    total_px = sum(p[4] for p in pieces)
-    pieces = sorted((p for p in pieces if p[4] >= 0.01 * total_px), key=lambda p: p[1])
+    pieces = _extents(mask, as_plane(scale, mask.shape))
+    total = sum(p[4] for p in pieces)
     floors = []                                   # [top, bottom, [(x0, x1), ...]]
-    for x, y, w, h, _ in pieces:
+    for x0, y0, x1, y1, px in sorted(pieces, key=lambda p: p[1]):
+        if px < 0.01 * total:
+            continue
         for f in floors:
-            if y < f[1] and y + h > f[0]:         # shares some height with this floor
-                f[0], f[1] = min(f[0], y), max(f[1], y + h)
-                f[2].append((x, x + w))
+            if y0 < f[1] and y1 > f[0]:           # shares some height with this floor
+                f[0], f[1] = min(f[0], y0), max(f[1], y1)
+                f[2].append((x0, x1))
                 break
         else:
-            floors.append([y, y + h, [(x, x + w)]])
-    bridge, px = BRIDGE_FT / ft_per_px, 0
+            floors.append([y0, y1, [(x0, x1)]])
+    ft = 0.0
     for _, _, spans in floors:
         start = end = None
         for x0, x1 in sorted(spans):
-            if end is not None and x0 - end <= bridge:
+            if end is not None and x0 - end <= BRIDGE_FT:
                 end = max(end, x1)
             else:
-                px += (end - start) if end is not None else 0
+                ft += (end - start) if end is not None else 0
                 start, end = x0, x1
-        px += end - start
-    return float(px) * ft_per_px
+        ft += end - start
+    return float(ft)
 
 
-def measure(mask, ft_per_px):
-    return float(mask.sum()) * ft_per_px ** 2, run_length(mask, ft_per_px)
+def measure(mask, scale):
+    """(sqft, running ft). scale: ft per px, or a Plane for a wall photographed at an angle."""
+    plane = as_plane(scale, mask.shape)
+    return float(plane.maps()[2][mask].sum()), run_length(mask, plane)
 
 
-def piece_heights(mask, ft_per_px, min_px=0):
+def piece_heights(mask, scale, min_px=0):
     """Height of each separate piece (one part can hold several windows or pillars)."""
-    n, _, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
-    return [float(stats[i][3] * ft_per_px) for i in range(1, n) if stats[i][4] > min_px]
+    return [float(y1 - y0) for _, y0, _, y1, px in _extents(mask, as_plane(scale, mask.shape)) if px > min_px]
 
 
-def scale_problem(regions, ft_per_px):
+def scale_problem(regions, scale):
     """Windows and doors have a known height range, so a wrong scale shows at once. Windows are
     preferred because a door is often partly hidden behind a gate. Returns (what, height) or None."""
     def heights(part):
-        return [h for r in regions if r["part"] == part for h in piece_heights(r["mask"], ft_per_px, 150)]
+        return [h for r in regions if r["part"] == part for h in piece_heights(r["mask"], scale, 150)]
     wins, doors = heights("Window"), heights("Door")
     hs, (lo, hi), what = (wins, (2, 8), "windows") if wins else (doors, (5.5, 9), "the door")
     if hs and not lo <= float(np.median(hs)) <= hi:
@@ -112,7 +134,7 @@ def scale_problem(regions, ft_per_px):
     return None
 
 
-def measure_table(regions, masks, names, ft_per_px, wrap=None, overrides=None):
+def measure_table(regions, masks, names, scale, wrap=None, overrides=None):
     """Area of every marked surface, whether or not a material is picked yet.
 
     wrap: region ids of pillars to count on all 4 sides (a square pillar shows one face in a
@@ -122,9 +144,11 @@ def measure_table(regions, masks, names, ft_per_px, wrap=None, overrides=None):
     """
     wrap, overrides = wrap or set(), overrides or {}
     rows, effective = [], {}
+    if regions:
+        scale = as_plane(scale, regions[0]["mask"].shape)
     for r in regions:
-        area, length = measure(masks[r["id"]], ft_per_px)
-        height = max(piece_heights(masks[r["id"]], ft_per_px), default=0)
+        area, length = measure(masks[r["id"]], scale)
+        height = max(piece_heights(masks[r["id"]], scale), default=0)
         is_rail = r["part"] == "Railing"
         if r["part"] == "Pillar" and r["id"] in wrap:
             area *= 4

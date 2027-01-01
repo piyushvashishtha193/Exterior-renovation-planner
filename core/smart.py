@@ -20,18 +20,18 @@ SIDE = 1024                                                # the model always lo
 MEAN, STD = np.array([0.485, 0.456, 0.406], np.float32), np.array([0.229, 0.224, 0.225], np.float32)
 
 
-def status():
+def status(model=MODEL, revision=REVISION, files=FILES):
     """"ready", "missing" (can be downloaded) or "off" (torch or transformers is not installed)."""
     if not (find_spec("torch") and find_spec("transformers") and find_spec("huggingface_hub")):
         return "off"
     from huggingface_hub import try_to_load_from_cache
-    have = [try_to_load_from_cache(MODEL, f, revision=REVISION) for f in FILES]
+    have = [try_to_load_from_cache(model, f, revision=revision) for f in files]
     return "ready" if all(isinstance(h, str) for h in have) else "missing"
 
 
-def download():
+def download(model=MODEL, revision=REVISION, files=FILES):
     from huggingface_hub import snapshot_download
-    snapshot_download(MODEL, revision=REVISION, allow_patterns=FILES, token=False)
+    snapshot_download(model, revision=revision, allow_patterns=files, token=False)
 
 
 def load():
